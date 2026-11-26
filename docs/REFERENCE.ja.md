@@ -1893,7 +1893,7 @@ owner (`--owner` か `TF3CTL_OWNER`) を付けた `launch` と `restart` は、�
 - 使用の記録: `$XDG_STATE_HOME/tf3ctl/sessions.jsonl` (`~/.local/state/tf3ctl/`。`publish_history.jsonl` の隣)。設定ファイルがあるときだけ書きます。足すだけで、1 行に JSON 1 つ。共通のキーは `v` (1)・`event`・`at` (epoch 秒)・`atIso` (UTC)・`pid`・`owner` (無ければ `""`)・`purpose`:
   - `start`: `launch` / `restart` がゲームのプロセスを起こした。`cmd` は `launch` か `restart`、`save` は `--load` のセーブか `null`。`at` はプロセスを作る直前の時刻。
   - `switch`: 動いているゲームで `load` / `newgame` が通った。`cmd` と `save`。`owner` は切り替えた命令の owner。
-  - `end`: `how` は `quit` (`--kill` も。そのときは `"killed": true`)・`restart` (古い pid。新しい pid の `start` より前に書く)・`gone` (tf3ctl の外でプロセスが終わった (クラッシュ、手で閉じた) のを、あとの tf3ctl の呼び出しが見つけた。`"seenGone": true` が付き、`at` は見つけた時刻で、終わった時刻ではない)。1 つの pid に `end` は多くても 1 つ。
+  - `end`: `how` は `quit` (`--kill` も。そのときは `"killed": true`)・`restart` (古い pid。新しい pid の `start` より前に書く)・`gone` (tf3ctl の外でプロセスが終わった (クラッシュ、手で閉じた) のを、あとの tf3ctl の呼び出しが見つけた。`"seenGone": true` が付き、`at` は見つけた時刻で、終わった時刻ではない)。1 つの pid に `end` は多くても 1 つ。`quit` / `restart` が終わるのを待っている間に、ほかの呼び出しがプロセスの終わりを見つけたときは、その `how` で書く。`start` から 600 秒より後に起きたプロセスが同じ pid を持っていたら、別のプロセスとみなして `gone` にする。
 
   起こして、まだ終わっていないプロセスは、owner と purpose と一緒に記録の隣の `sessions_open.json` に持ちます (owner の無い launch も記録するため)。書けないときは stderr に警告を出すだけで、命令は続けます。
 - 起動中の印: `launched.json` の隣の `launching.json`。`{"v": 1, "owner", "purpose", "cmd": "launch" | "restart", "at": <epoch 秒>}`。owner を付けた起動が、ゲームのプロセスを作る直前に書き (`launched.json` と同じく、設定ファイルの有無によらない)、`launched.json` を書いたとき・起動が失敗したときに消します。読む側 (tf3ctl の `status` は `launching` として出す) は `at` から 180 秒たったものを古いとして無視します。

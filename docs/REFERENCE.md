@@ -2081,7 +2081,9 @@ or `publish`. Nothing is refused without it. It goes into `launched.json` (above
   - `end`: `how` is `quit` (also `--kill`, then with `"killed": true`), `restart` (the old pid, written before the
     new pid's `start`), or `gone`: any later tf3ctl call found the process ended outside tf3ctl (a crash, closed
     by hand). A `gone` end carries `"seenGone": true`, and its `at` is when tf3ctl noticed, not when the process ended.
-    Each pid gets one `end` at most.
+    Each pid gets one `end` at most. A process that another call finds ended while a `quit` / `restart` waits for it
+    is ended with that `how`. A pid whose process started more than 600 s after its `start` belongs to another
+    process and is ended as `gone`.
 
   The processes started and not yet ended are kept in `sessions_open.json` beside the log, together with their
   owner and purpose, so a launch without an owner is logged too. A failure to write is a warning on stderr, and

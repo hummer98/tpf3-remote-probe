@@ -2280,6 +2280,7 @@ def _append_sessions(records):
     fd = os.open(sessions_path(), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         os.write(fd, data)
+        os.fsync(fd)
     finally:
         os.close(fd)
 
@@ -2319,6 +2320,11 @@ def sessions_end(pids, how, now=None, seen_gone=False, **extra):
                 entry = opened.pop(str(pid), None)
                 if entry is None:
                     continue
+                if seen_gone and entry.get("ending"):
+                    # a quit / restart of another call is waiting for this process: its end, as that call's
+                    out.append(session_event("end", pid, entry.get("owner"), entry.get("purpose"), now,
+                                             how=entry["ending"]))
+                    continue
                 more = dict(extra, seenGone=True) if seen_gone else dict(extra)
                 out.append(session_event("end", pid, entry.get("owner"), entry.get("purpose"), now, how=how, **more))
             if out:
@@ -2357,14 +2363,51 @@ def sessions_switch(cmd, save=None, purpose=None, now=None):
 
 
 def _game_pid_alive(pid):
-    """Whether pid is still the game: on Linux one /proc read (every command looks, so not the whole process list)."""
+    """Whether pid is still a process of the game: one look at that pid only (every command looks, so not the whole
+    process list; on Windows tasklist would also take a failure for no game)."""
     if on_windows():
-        return int(pid) in game_pids()
+        return windows_process_start(pid) is not None
     try:
         with open("/proc/%d/cmdline" % int(pid), "rb") as f:
             return os.path.basename(f.read().split(b"\0", 1)[0]) == b"TransportFever3"
     except OSError:
         return False
+
+
+# a process started this long after its "start" line was written is another one that got the same pid: the game's
+# process is created within seconds of it (steam -applaunch), the launch waits LAUNCH_TIMEOUT_SEC at most
+SESSIONS_PID_REUSE_SEC = 600
+
+
+def _session_alive(pid, entry):
+    if not _game_pid_alive(pid):
+        return False
+    started = process_start(pid)
+    at = entry.get("at")
+    return started is None or not isinstance(at, (int, float)) or started <= at + SESSIONS_PID_REUSE_SEC
+
+
+def sessions_mark_ending(pids, how):
+    """quit / restart are about to end pids (how), or did not (None): the open entries say so. Never raises."""
+    if not sessions_enabled() or not pids or not os.path.exists(sessions_open_path()):
+        return
+    try:
+        with sessions_lock():
+            opened = _read_sessions_open()
+            changed = False
+            for pid in pids:
+                entry = opened.get(str(int(pid)))
+                if entry is None or entry.get("ending") == how:
+                    continue
+                if how is None:
+                    entry.pop("ending", None)
+                else:
+                    entry["ending"] = how
+                changed = True
+            if changed:
+                _write_sessions_open(opened)
+    except OSError as e:
+        _sessions_warn(e)
 
 
 def sessions_check_gone(now=None):
@@ -2373,7 +2416,8 @@ def sessions_check_gone(now=None):
     try:
         if not sessions_enabled() or not os.path.exists(sessions_open_path()):
             return []
-        dead = [int(p) for p in _read_sessions_open() if p.isdigit() and not _game_pid_alive(int(p))]
+        dead = [int(p) for p, entry in _read_sessions_open().items()
+                if p.isdigit() and not _session_alive(int(p), entry)]
         return sessions_end(dead, "gone", now=now, seen_gone=True) if dead else []
     except Exception as e:  # the log must never stop a command
         _sessions_warn(e)
@@ -2564,7 +2608,13 @@ def launched_pid():
 
 def quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, how="quit"):
     asked = set()
-    res = _quit_game(timeout, kill, force, asked_out=asked)
+    # the session log: the processes about to be quit are marked first, so that another tf3ctl call that sees them
+    # gone while this one still waits writes their end as this quit (how), not as "gone"
+    try:
+        res = _quit_game(timeout, kill, force, asked_out=asked, on_asked=lambda p: sessions_mark_ending(p, how))
+    except BaseException:
+        sessions_mark_ending(asked, None)  # the game stays (or this call was stopped): no quit to write
+        raise
     gone = remove_launched()  # only reached with the game seen stopped
     if gone:
         res["launchedFile"] = gone
@@ -2576,13 +2626,15 @@ def quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, how="quit"):
     return res
 
 
-def _quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, asked_out=None):
+def _quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, asked_out=None, on_asked=None):
     """app.quit through the probe; with kill, SIGKILL when that fails or the game is still there after timeout.
     SIGTERM is no use: the game only opens its quit menu ("Quit requested", 2026-11-16). SIGKILL loses what is
     not saved, so it is refused while another client used the game recently, unless force."""
     asked = set(game_pids())  # SIGKILL goes only to these: the game the quit was checked and sent for
     if asked_out is not None:
         asked_out.update(asked)  # quit_game ends these in the session log
+    if on_asked is not None and asked:
+        on_asked(asked)
     if not asked:
         return {"ok": True, "how": "not running"}
     err = None
@@ -3122,10 +3174,12 @@ def cmd_start(ns, restart):
     finally:
         remove_launching()
         if not logged:
-            # the launch failed: a process it started that is still there is in the log too, so that its end is
-            pid = launched_pid() if sessions_enabled() else None
-            if pid is not None and (process_start(pid) or 0) >= started - 1:
-                sessions_start(pid, cmd, save=None, at=started)
+            # the launch failed: a process it started that is still there is in the log too, so that its end is.
+            # Nothing here may hide the launch's own error.
+            with contextlib.suppress(Exception):
+                pid = launched_pid() if sessions_enabled() else None
+                if pid is not None and (process_start(pid) or 0) >= started - 1:
+                    sessions_start(pid, cmd, save=None, at=started)
     if plan and not out["launchedFile"].get("written") and not OTHER_OWNER_OK and CONFIG["ownerCheck"]:
         # the record says the game is this owner's; without it the load / newgame would be refused anyway
         out.update(ok=False, error="the game started, but the launch record was not written (%s): the %s was not "

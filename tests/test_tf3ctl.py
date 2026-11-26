@@ -4546,8 +4546,7 @@ class SessionLogTest(unittest.TestCase):
             self.quits()
             tf3ctl.quit_game(timeout=2)
             self.assertFalse(os.path.exists(os.path.join(self.state, "tf3ctl")))
-            self.assertEqual(json.loads(read(os.path.join(self.run_dir, "tf3ctl", "launched.json")))["owner"]
-                             if os.path.exists(self.launched) else None, None, "quit removed the record")
+            self.assertFalse(os.path.exists(self.launched), "the launch record works as before: quit removed it")
 
     def test_an_unwritable_state_folder_is_only_a_warning(self):
         write(os.path.join(self.state, "tf3ctl"), "a file where the state folder goes")
@@ -4621,6 +4620,100 @@ class SessionLogTest(unittest.TestCase):
     def test_a_launch_without_an_owner_writes_no_launching_mark(self):
         self.launches(73, check=lambda: self.assertFalse(os.path.exists(self.launching)))
         tf3ctl.cmd_start(self.start_ns(), restart=False)
+
+    # after the review
+
+    def test_a_quit_seen_gone_by_another_call_while_it_waits_is_still_a_quit(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(80)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+
+        def quits_and_another_call_looks(*a, **kw):
+            self.pids.clear()
+            tf3ctl.sessions_check_gone()  # e.g. a status of another client, before this quit saw the game stop
+            return {"ok": True}
+        tf3ctl.send = quits_and_another_call_looks
+        self.assertEqual(tf3ctl.quit_game(timeout=2)["how"], "quit")
+        end = self.lines()[-1]
+        self.assertEqual((end["event"], end["how"]), ("end", "quit"))
+        self.assertNotIn("seenGone", end)
+        self.assertEqual(len(self.lines()), 2)
+
+    def test_a_quit_that_failed_takes_its_mark_back(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(81)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        tf3ctl.send = lambda *a, **kw: {"ok": True}  # answers, but the game stays
+        with self.assertRaises(tf3ctl.ToolError):
+            tf3ctl.quit_game(timeout=0.3)
+        self.assertNotIn("ending", tf3ctl._read_sessions_open()["81"])
+        self.pids.clear()  # then it crashed
+        tf3ctl.sessions_check_gone()
+        self.assertEqual((self.lines()[-1]["how"], self.lines()[-1]["seenGone"]), ("gone", True))
+
+    def test_a_restart_that_killed_ends_as_restart_with_killed(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(82)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        tf3ctl.send = lambda *a, **kw: {"ok": False, "error": "busy"}
+        self.launches(83)
+        with unittest.mock.patch.object(tf3ctl.os, "kill", lambda pid, sig: self.pids.clear()), \
+                unittest.mock.patch.object(tf3ctl, "RELAUNCH_PAUSE_SEC", 0):
+            tf3ctl.cmd_start(self.start_ns(no_kill=False, quit_timeout=0.3), restart=True)
+        got = [(l["event"], l["pid"], l.get("how"), l.get("killed")) for l in self.lines()]
+        self.assertEqual(got, [("start", 82, None, None), ("end", 82, "restart", True), ("start", 83, None, None)])
+
+    def test_a_pid_taken_by_a_later_process_is_gone(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(84)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        tf3ctl.process_start = lambda pid: time.time() + tf3ctl.SESSIONS_PID_REUSE_SEC + 60
+        self.assertEqual([l["how"] for l in tf3ctl.sessions_check_gone()], ["gone"])
+
+    def test_the_real_alive_check_looks_at_one_pid(self):
+        alive = self.saved["_game_pid_alive"]
+        self.assertFalse(alive(os.getpid()), "this python is not the game")
+        self.assertFalse(alive(2 ** 22 + 12345), "no such process")
+        calls = []
+        with unittest.mock.patch.object(tf3ctl, "on_windows", lambda: True), \
+                unittest.mock.patch.object(tf3ctl, "windows_process_start", lambda pid: calls.append(pid) or 1.0), \
+                unittest.mock.patch.object(tf3ctl, "game_pids", lambda: self.fail("no tasklist for one pid")):
+            self.assertTrue(alive(9))
+        self.assertEqual(calls, [9])
+
+    def test_load_with_an_empty_purpose_empties_it_and_without_a_record_writes_none(self):
+        tf3ctl.OWNER, tf3ctl.PURPOSE = "alice", "shot"
+        self.launches(85)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        tf3ctl.replace_game = lambda *a, **kw: {"ok": True}
+        with contextlib.redirect_stdout(io.StringIO()):
+            tf3ctl.main(["--owner", "alice", "load", "probe-a", "--purpose", ""])
+        self.assertEqual(json.loads(read(self.launched))["purpose"], "")
+        self.assertEqual(self.lines()[-1]["purpose"], "")
+        os.remove(self.launched)
+        self.assertIsNone(tf3ctl.set_launched_purpose("x"))
+        self.assertFalse(os.path.exists(self.launched), "no record of the running game: none is made")
+
+    def test_purpose_on_a_persons_game_in_coop_keeps_the_record_without_owner(self):
+        self.pids[:] = [86]
+        rec = {"v": 1, "pid": 86, "started_at": 1, "cmd": "coop",
+               "coop": {"with": "bob", "reason": "r", "since": 1, "until": int(time.time()) + 600}}
+        os.makedirs(os.path.dirname(self.launched), mode=0o700)
+        write(self.launched, json.dumps(rec))
+        os.chmod(self.launched, 0o600)
+        tf3ctl.set_launched_purpose("look")
+        got = json.loads(read(self.launched))
+        self.assertNotIn("owner", got)
+        self.assertEqual((got["purpose"], got["coop"]), ("look", rec["coop"]))
+
+    def test_session_files_are_private(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(87)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        folder = os.path.join(self.state, "tf3ctl")
+        self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
+        for name in ("sessions.jsonl", "sessions_open.json"):
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(folder, name)).st_mode), 0o600, name)
 
     def test_a_stale_or_broken_launching_mark_is_ignored(self):
         tf3ctl.OWNER = "alice"

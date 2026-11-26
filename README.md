@@ -147,7 +147,9 @@ example mod. The file's form is in [Other mods' commands](docs/REFERENCE.md#othe
 | `modhub.*` | empty | the folders `modhub validate` / `publish` may take |
 
 `tools/config.example.json` lists every key. A file that cannot be read stops every command except `config`, which
-says what is wrong. Details: [Configuration file](docs/REFERENCE.md#configuration-file).
+says what is wrong. With a file (any keys), `~/.local/state/tf3ctl/sessions.jsonl` also logs who used the game and
+what for (`--purpose`): [What the game is used for](docs/REFERENCE.md#what-the-game-is-used-for---purpose-sessionsjsonl-launchingjson).
+Details: [Configuration file](docs/REFERENCE.md#configuration-file).
 
 ## Safety
 

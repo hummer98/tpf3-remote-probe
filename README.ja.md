@@ -141,7 +141,9 @@ MOD は自分の命令を足せます。命令の表を返す `content/remote_pr
 | `modhub.*` | 空 | `modhub validate` / `publish` が取れるフォルダ |
 
 キーの全部は `tools/config.example.json` にあります。読めないファイルがあると、`config` 以外の命令は全部止まり、`config` が
-何が悪いかを答えます。詳しくは[設定ファイル](docs/REFERENCE.ja.md#設定ファイル)。
+何が悪いかを答えます。ファイルがあると (キーは何でも)、`~/.local/state/tf3ctl/sessions.jsonl` に、だれがゲームを何に使ったか
+(`--purpose`) も残ります: [ゲームを何に使っているか](docs/REFERENCE.ja.md#ゲームを何に使っているか---purposesessionsjsonllaunchingjson)。
+詳しくは[設定ファイル](docs/REFERENCE.ja.md#設定ファイル)。
 
 ## 安全上の注意
 
