@@ -15,6 +15,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -3600,7 +3601,7 @@ class LanguageTest(unittest.TestCase):
             return {"ok": True, "menu": True}
         tf3ctl.launch_game = fake_launch
 
-        def fake_quit(timeout=None, kill=False, force=False):
+        def fake_quit(timeout=None, kill=False, force=False, how="quit"):
             if not self.pids:
                 return {"ok": True, "how": "not running"}
             self.pids.clear()
@@ -4071,7 +4072,7 @@ class LaunchedFileTest(unittest.TestCase):
         self.assertEqual(res, {"written": self.path, "owner": "alice", "pid": 4242})
         with open(self.path) as f:
             self.assertEqual(json.load(f), {"v": 1, "owner": "alice", "pid": 4242, "started_at": 1794890000,
-                                            "cmd": "launch"})
+                                            "cmd": "launch", "purpose": ""})
         self.assertEqual(tf3ctl.remove_launched(), {"removed": self.path})
         self.assertFalse(os.path.exists(self.path))
         self.assertIsNone(tf3ctl.remove_launched(), "nothing to remove is no error")
@@ -4305,6 +4306,334 @@ class LaunchedFileTest(unittest.TestCase):
         self.assertEqual(tf3ctl.launched_pid(), 10)
         tf3ctl.game_pids = lambda: []
         self.assertIsNone(tf3ctl.launched_pid())
+
+
+class SessionLogTest(unittest.TestCase):
+    """--purpose, the session log (sessions.jsonl: start / switch / end, gone once) and the launching mark."""
+
+    def setUp(self):
+        self.saved = {k: getattr(tf3ctl, k) for k in ("game_pids", "send", "process_start", "OWNER", "PURPOSE",
+                                                       "launch_game", "replace_game", "_game_pid_alive", "menu_probe")}
+        self.saved_env = {k: os.environ.get(k) for k in ("XDG_RUNTIME_DIR", "XDG_STATE_HOME", "TF3_REMOTE_DIR")}
+        self.run_dir = tempfile.mkdtemp()
+        self.state = tempfile.mkdtemp()
+        os.environ["XDG_RUNTIME_DIR"] = self.run_dir
+        os.environ["XDG_STATE_HOME"] = self.state
+        self.launched = os.path.join(self.run_dir, "tf3ctl", "launched.json")
+        self.launching = os.path.join(self.run_dir, "tf3ctl", "launching.json")
+        self.log = os.path.join(self.state, "tf3ctl", "sessions.jsonl")
+        self.x = tempfile.mkdtemp()
+        write(os.path.join(self.x, "remote_probe__hello_1_1.lua"), 'function data() return { json = "{}" } end')
+        os.environ["TF3_REMOTE_DIR"] = self.x
+        self.pids = []
+        tf3ctl.game_pids = lambda: list(self.pids)
+        tf3ctl._game_pid_alive = lambda pid: pid in self.pids
+        tf3ctl.process_start = lambda pid: time.time()
+        tf3ctl.OWNER = None
+        tf3ctl.PURPOSE = None
+        use_config(CONFIGURED)
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(tf3ctl, k, v)
+        for k, v in self.saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        use_config(CONFIGURED)
+        for d in (self.run_dir, self.state):
+            for root, dirs, _ in os.walk(d):
+                for n in dirs:
+                    os.chmod(os.path.join(root, n), 0o700)
+            shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(self.x, ignore_errors=True)
+
+    def lines(self):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log, encoding="utf-8") as f:
+            return [json.loads(l) for l in f if l.strip()]
+
+    def quiet(self, fn, *a, **kw):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            res = fn(*a, **kw)
+        return res, err.getvalue()
+
+    def start_ns(self, **kw):
+        base = dict(load=None, new=False, lang=None, launch_timeout=1, timeout=1, quit_timeout=2, no_kill=True,
+                    force=False, set_mods=None, add=[], remove=[], param=[], wait_for_start=False)
+        base.update(kw)
+        return tf3ctl.argparse.Namespace(**base)
+
+    def launches(self, pid, check=None):
+        def fake(timeout):
+            if check:
+                check()
+            self.pids[:] = [pid]
+            return {"ok": True, "menu": True}
+        tf3ctl.launch_game = fake
+
+    def quits(self):
+        def fake(*a, **kw):
+            self.pids.clear()
+            return {"ok": True}
+        tf3ctl.send = fake
+
+    # --purpose
+
+    def test_purpose_is_an_option_of_launch_restart_load_newgame_and_defaults_to_none(self):
+        p = tf3ctl.make_parser()
+        for argv in (["launch"], ["restart"], ["load", "s"], ["newgame"]):
+            self.assertIsNone(p.parse_args(argv).purpose, argv)
+            self.assertEqual(p.parse_args(argv + ["--purpose", "e2e:SR3-1"]).purpose, "e2e:SR3-1", argv)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            p.parse_args(["quit", "--purpose", "x"])
+
+    def test_launched_record_carries_the_purpose_empty_when_not_given(self):
+        tf3ctl.write_launched(5, owner="alice", now=100)
+        self.assertEqual(json.loads(read(self.launched))["purpose"], "")
+        tf3ctl.PURPOSE = ""
+        tf3ctl.write_launched(5, owner="alice", now=100)
+        self.assertEqual(json.loads(read(self.launched))["purpose"], "")
+        tf3ctl.PURPOSE = "shot"
+        tf3ctl.write_launched(5, owner="alice", now=100)
+        self.assertEqual(json.loads(read(self.launched)),
+                         {"v": 1, "owner": "alice", "pid": 5, "started_at": 100, "cmd": "launch", "purpose": "shot"})
+
+    def test_a_launch_without_a_purpose_is_not_refused(self):
+        self.launches(10)
+        tf3ctl.OWNER = "alice"
+        res = tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.assertEqual(res["launchedFile"]["written"], self.launched)
+        start = self.lines()[0]
+        self.assertEqual((start["event"], start["purpose"], start["owner"], start["save"]), ("start", "", "alice", None))
+
+    # the session log
+
+    def test_launch_quit_writes_start_then_end(self):
+        tf3ctl.OWNER, tf3ctl.PURPOSE = "alice", "e2e:SR3-1"
+        self.launches(11)
+        before = int(time.time())
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.quits()
+        tf3ctl.PURPOSE = None
+        self.assertEqual(tf3ctl.quit_game(timeout=2)["how"], "quit")
+        start, end = self.lines()
+        self.assertEqual({k: start[k] for k in ("v", "event", "pid", "owner", "purpose", "cmd", "save")},
+                         {"v": 1, "event": "start", "pid": 11, "owner": "alice", "purpose": "e2e:SR3-1",
+                          "cmd": "launch", "save": None})
+        self.assertLessEqual(abs(start["at"] - before), 2)
+        self.assertEqual(start["atIso"], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start["at"])))
+        self.assertEqual({k: end[k] for k in ("v", "event", "pid", "owner", "purpose", "how")},
+                         {"v": 1, "event": "end", "pid": 11, "owner": "alice", "purpose": "e2e:SR3-1", "how": "quit"})
+        self.assertNotIn("seenGone", end)
+        self.assertEqual(tf3ctl.quit_game(timeout=1)["how"], "not running")
+        self.assertEqual(len(self.lines()), 2, "a second quit writes no second end")
+
+    def test_launch_with_a_load_plan_names_the_save(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(12)
+        tf3ctl.replace_game = lambda *a, **kw: {"ok": True}
+        tf3ctl.cmd_start(self.start_ns(load="probe-x"), restart=False)
+        self.assertEqual([(l["event"], l["save"]) for l in self.lines()], [("start", "probe-x")])
+
+    def test_launch_without_an_owner_still_logs_start_and_end_but_keeps_no_launch_record(self):
+        self.launches(13)
+        res = tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.assertFalse(res["launchedFile"]["written"])
+        self.assertFalse(os.path.exists(self.launched))
+        self.quits()
+        tf3ctl.quit_game(timeout=2)
+        self.assertEqual([(l["event"], l["owner"]) for l in self.lines()], [("start", ""), ("end", "")])
+
+    def test_restart_ends_the_old_pid_before_it_starts_the_new(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(20)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.quits()
+        self.launches(21)
+        tf3ctl.PURPOSE = "measure"
+        with unittest.mock.patch.object(tf3ctl, "RELAUNCH_PAUSE_SEC", 0):
+            tf3ctl.cmd_start(self.start_ns(), restart=True)
+        got = [(l["event"], l["pid"], l.get("how"), l.get("cmd")) for l in self.lines()]
+        self.assertEqual(got, [("start", 20, None, "launch"), ("end", 20, "restart", None),
+                               ("start", 21, None, "restart")])
+        self.assertEqual(self.lines()[2]["purpose"], "measure")
+
+    def test_a_killed_game_ends_as_quit_with_killed(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(22)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        tf3ctl.send = lambda *a, **kw: {"ok": False, "error": "busy"}
+        with unittest.mock.patch.object(tf3ctl.os, "kill", lambda pid, sig: self.pids.clear()):
+            self.assertEqual(tf3ctl.quit_game(timeout=0.3, kill=True)["how"], "kill")
+        end = self.lines()[-1]
+        self.assertEqual((end["event"], end["how"], end["killed"]), ("end", "quit", True))
+
+    def test_a_game_gone_outside_tf3ctl_is_ended_once_at_the_time_it_was_seen(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(30)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.pids.clear()  # it crashed
+        tf3ctl.OWNER = "bob"
+        got = tf3ctl.sessions_check_gone(now=1794890000)
+        self.assertEqual(len(got), 1)
+        end = self.lines()[-1]
+        self.assertEqual({k: end[k] for k in ("event", "pid", "owner", "how", "seenGone", "at", "atIso")},
+                         {"event": "end", "pid": 30, "owner": "alice", "how": "gone", "seenGone": True,
+                          "at": 1794890000, "atIso": "2026-11-17T04:33:20Z"})
+        self.assertEqual(tf3ctl.sessions_check_gone(), [])
+        tf3ctl.quit_game(timeout=1)  # not running
+        self.assertEqual([l["event"] for l in self.lines()], ["start", "end"], "gone exactly once")
+
+    def test_every_command_looks_for_a_gone_game(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(31)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.pids.clear()
+        tf3ctl.send = lambda *a, **kw: (_ for _ in ()).throw(tf3ctl.GameNotReady("no game", "closed"))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            tf3ctl.main(["status"])
+        self.assertEqual([(l["event"], l.get("how")) for l in self.lines()], [("start", None), ("end", "gone")])
+
+    def test_a_live_game_is_not_gone_and_nothing_open_is_quick(self):
+        self.assertEqual(tf3ctl.sessions_check_gone(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "tf3ctl", "sessions_open.json")))
+        tf3ctl.OWNER = "alice"
+        self.launches(32)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.assertEqual(tf3ctl.sessions_check_gone(), [])
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_load_and_newgame_write_a_switch_and_purpose_replaces_the_records_purpose(self):
+        tf3ctl.OWNER, tf3ctl.PURPOSE = "alice", "shot"
+        self.launches(40)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        tf3ctl.replace_game = lambda *a, **kw: {"ok": True}
+        tf3ctl.menu_probe = lambda folder, state=None: {"menu": True}  # newgame goes from the main menu only
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(tf3ctl.main(["--owner", "bob", "--other-owner-ok", "load", "probe-a",
+                                          "--purpose", "e2e:X"]) or 0, 0)
+            tf3ctl.main(["--owner", "bob", "--other-owner-ok", "newgame"])
+            tf3ctl.main(["--owner", "bob", "--other-owner-ok", "load", "probe-b", "--dry-run"])
+        rec = json.loads(read(self.launched))
+        self.assertEqual((rec["owner"], rec["purpose"], rec["pid"]), ("alice", "e2e:X", 40), "the owner stays")
+        got = [(l["event"], l.get("cmd"), l.get("save"), l["owner"], l["purpose"]) for l in self.lines()]
+        self.assertEqual(got, [("start", "launch", None, "alice", "shot"),
+                               ("switch", "load", "probe-a", "bob", "e2e:X"),
+                               ("switch", "newgame", None, "bob", "e2e:X")], "no switch for a dry run")
+        self.pids.clear()
+        tf3ctl.sessions_check_gone()
+        self.assertEqual(self.lines()[-1]["purpose"], "e2e:X", "the end carries the purpose it was switched to")
+
+    def test_a_failed_load_writes_no_switch(self):
+        self.pids[:] = [41]
+        tf3ctl.replace_game = lambda *a, **kw: {"ok": False, "error": "no such save"}
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            tf3ctl.main(["load", "probe-a", "--purpose", "x"])
+        self.assertEqual(self.lines(), [])
+
+    def test_without_the_configuration_file_there_is_no_session_log(self):
+        with unittest.mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self.state}):
+            os.environ.pop("TF3CTL_CONFIG")
+            tf3ctl.CONFIG, tf3ctl.CONFIG_INFO = tf3ctl.load_config()
+            self.assertEqual(tf3ctl.CONFIG_INFO["state"], "none")
+            tf3ctl.OWNER = "alice"
+            self.launches(50)
+            tf3ctl.cmd_start(self.start_ns(), restart=False)
+            self.quits()
+            tf3ctl.quit_game(timeout=2)
+            self.assertFalse(os.path.exists(os.path.join(self.state, "tf3ctl")))
+            self.assertEqual(json.loads(read(os.path.join(self.run_dir, "tf3ctl", "launched.json")))["owner"]
+                             if os.path.exists(self.launched) else None, None, "quit removed the record")
+
+    def test_an_unwritable_state_folder_is_only_a_warning(self):
+        write(os.path.join(self.state, "tf3ctl"), "a file where the state folder goes")
+        tf3ctl.OWNER = "alice"
+        self.launches(60)
+        res, err = self.quiet(tf3ctl.cmd_start, self.start_ns(), restart=False)
+        self.assertEqual(res["launchedFile"]["written"], self.launched, "the launch goes on")
+        self.assertIn("warning: could not add to the session log", err)
+        self.quits()
+        res, err = self.quiet(tf3ctl.quit_game, timeout=2)
+        self.assertEqual(res["how"], "quit")
+        self.assertEqual(self.lines(), [])
+
+    # the launching mark
+
+    def test_launching_mark_is_there_during_the_launch_and_gone_after(self):
+        tf3ctl.OWNER, tf3ctl.PURPOSE = "alice", "shot"
+        seen = []
+
+        def look():
+            rec = json.loads(read(self.launching))
+            seen.append(rec)
+            self.assertEqual(stat.S_IMODE(os.stat(self.launching).st_mode), 0o600)
+            self.assertEqual(tf3ctl.launching_note()["launching"]["owner"], "alice")
+        self.launches(70, check=look)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.assertEqual({k: seen[0][k] for k in ("v", "owner", "purpose", "cmd")},
+                         {"v": 1, "owner": "alice", "purpose": "shot", "cmd": "launch"})
+        self.assertLessEqual(abs(seen[0]["at"] - time.time()), 5)
+        self.assertFalse(os.path.exists(self.launching))
+        self.assertEqual(tf3ctl.launching_note(), {})
+
+    def test_launching_mark_is_removed_when_the_launch_fails(self):
+        tf3ctl.OWNER = "alice"
+
+        def fails(timeout):
+            self.assertTrue(os.path.exists(self.launching))
+            raise tf3ctl.ToolError("the probe did not answer")
+        tf3ctl.launch_game = fails
+        with self.assertRaises(tf3ctl.ToolError):
+            tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.assertFalse(os.path.exists(self.launching))
+
+    def test_a_failed_launch_whose_process_runs_is_still_logged(self):
+        tf3ctl.OWNER = "alice"
+
+        def half(timeout):
+            self.pids[:] = [71]
+            raise tf3ctl.ToolError("no menu hello")
+        tf3ctl.launch_game = half
+        with self.assertRaises(tf3ctl.ToolError):
+            tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.assertEqual([(l["event"], l["pid"]) for l in self.lines()], [("start", 71)])
+        self.pids.clear()
+        tf3ctl.sessions_check_gone()
+        self.assertEqual([l["event"] for l in self.lines()], ["start", "end"])
+
+    def test_a_refused_launch_does_not_log_the_game_already_running(self):
+        self.pids[:] = [72]
+        tf3ctl.process_start = lambda pid: time.time() - 3600
+        tf3ctl.OWNER = "alice"
+
+        def refuses(timeout):
+            raise tf3ctl.ToolError("the game is already running")
+        tf3ctl.launch_game = refuses
+        with self.assertRaises(tf3ctl.ToolError):
+            tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.assertEqual(self.lines(), [])
+        self.assertFalse(os.path.exists(self.launching))
+
+    def test_a_launch_without_an_owner_writes_no_launching_mark(self):
+        self.launches(73, check=lambda: self.assertFalse(os.path.exists(self.launching)))
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+
+    def test_a_stale_or_broken_launching_mark_is_ignored(self):
+        tf3ctl.OWNER = "alice"
+        tf3ctl.write_launching("launch", now=time.time() - tf3ctl.LAUNCHING_STALE_SEC - 1)
+        self.assertTrue(os.path.exists(self.launching))
+        self.assertIsNone(tf3ctl.read_launching())
+        self.assertEqual(tf3ctl.launching_note(), {})
+        tf3ctl.write_launching("restart", now=time.time() - 10)
+        self.assertEqual(tf3ctl.read_launching()["cmd"], "restart")
+        write(self.launching, "{not json")
+        self.assertIsNone(tf3ctl.read_launching())
+        tf3ctl.write_launching("launch", now=time.time() + 600)
+        self.assertIsNone(tf3ctl.read_launching(), "from the future: not trusted")
 
 
 class LaunchEndToEndTest(unittest.TestCase):

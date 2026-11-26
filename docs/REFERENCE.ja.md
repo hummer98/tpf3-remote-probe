@@ -1875,8 +1875,8 @@ owner (`--owner` か `TF3CTL_OWNER`) を付けた `launch` と `restart` は、�
 
 - 場所: `$XDG_RUNTIME_DIR/tf3ctl/launched.json`。`XDG_RUNTIME_DIR` が無ければ `/tmp/tf3ctl-<uid>/launched.json`。
   フォルダは 0700、ファイルは 0600。同じフォルダの一時ファイルに書いてから置き換えるので、読む側が書きかけを見ることはありません。
-- 形: JSON 1 つ。`{"v": 1, "owner": "<owner>", "pid": <ゲームの pid>, "started_at": <epoch 秒>, "cmd": "launch"}`
-  (`restart` でも `cmd` は `launch`。`started_at` は probe が答えた時刻)。
+- 形: JSON 1 つ。`{"v": 1, "owner": "<owner>", "pid": <ゲームの pid>, "started_at": <epoch 秒>, "cmd": "launch", "purpose": "<文>"}`
+  (`restart` でも `cmd` は `launch`。`started_at` は probe が答えた時刻。`purpose` は `--purpose` で、無ければ `""`。`load` / `newgame --purpose` で書き換わり、owner はそのまま)。
 - 共同作業の印 (上の `coop`) は、キーを 1 つ足すだけです (ほかは変わりません): `"coop": {"with": "<owner>", "reason": "<文>",
   "since": <epoch 秒>, "until": <epoch 秒>}`。人のセーブでは `"modified": true, "changes": <回数>` も付きます。tf3ctl は `with` を 1 人の名前で書きます。読む側はリストも受けてください。人が起動したゲームでは、`owner` の無い記録になります: `{"v": 1, "pid": ..., "started_at": ..., "cmd": "coop", "coop": {...}}`。キーが無い、pid が動いているゲームでない、のどちらかなら共同作業ではありません。動いているゲームのキーで、`until` を過ぎたものと形が壊れたものは、厳しい側に倒します (下の「期限切れ・形の壊れた印」)。`coop end` はキーだけを消します (記録は残るので、人のゲームでは owner も coop も無い記録になり、無いのと同じに扱います)。ゲームが変更されていたときは、上の段に `"coopChanges": <回数>` を残します。同じゲームでまた `coop start` したとき、変更ありを言い直すためです (印ではないので、読む側は無視してよい)。
 - 書く: `launch` / `restart` で、probe がメインメニューで答えたあと (`--load` / `--new` の前)。pid は動いている
@@ -1885,6 +1885,18 @@ owner (`--owner` か `TF3CTL_OWNER`) を付けた `launch` と `restart` は、�
   ゲームが動いていないときの `launch`、起動の途中か、そのあとの `--load` / `--new` (単独の `load` / `newgame` も) の途中でゲームが終わったとき。
 - `launch` / `restart` / `quit` の答えの `launchedFile` に、何をしたかが出ます。書けない・消せないときは stderr に
   警告を出すだけです。残ったファイル (クラッシュ、手で終了したとき) はそれだけで信じず、読む側で pid が生きていてゲームか確認してください。`/tmp` のときは、フォルダとファイルが自分のもので 0700 / 0600 かも確認してください (`/tmp/tf3ctl-<uid>` は誰でも先に作れます)。
+
+### ゲームを何に使っているか (`--purpose`・`sessions.jsonl`・`launching.json`)
+
+`launch`・`restart`・`load`・`newgame` は `--purpose 文` を受けます (`e2e:SR3-1`・`shot`・`measure`・`publish` などの自由な文)。無くても何も断りません。`launched.json` (上) と使用の記録に入ります。
+
+- 使用の記録: `$XDG_STATE_HOME/tf3ctl/sessions.jsonl` (`~/.local/state/tf3ctl/`。`publish_history.jsonl` の隣)。設定ファイルがあるときだけ書きます。足すだけで、1 行に JSON 1 つ。共通のキーは `v` (1)・`event`・`at` (epoch 秒)・`atIso` (UTC)・`pid`・`owner` (無ければ `""`)・`purpose`:
+  - `start`: `launch` / `restart` がゲームのプロセスを起こした。`cmd` は `launch` か `restart`、`save` は `--load` のセーブか `null`。`at` はプロセスを作る直前の時刻。
+  - `switch`: 動いているゲームで `load` / `newgame` が通った。`cmd` と `save`。`owner` は切り替えた命令の owner。
+  - `end`: `how` は `quit` (`--kill` も。そのときは `"killed": true`)・`restart` (古い pid。新しい pid の `start` より前に書く)・`gone` (tf3ctl の外でプロセスが終わった (クラッシュ、手で閉じた) のを、あとの tf3ctl の呼び出しが見つけた。`"seenGone": true` が付き、`at` は見つけた時刻で、終わった時刻ではない)。1 つの pid に `end` は多くても 1 つ。
+
+  起こして、まだ終わっていないプロセスは、owner と purpose と一緒に記録の隣の `sessions_open.json` に持ちます (owner の無い launch も記録するため)。書けないときは stderr に警告を出すだけで、命令は続けます。
+- 起動中の印: `launched.json` の隣の `launching.json`。`{"v": 1, "owner", "purpose", "cmd": "launch" | "restart", "at": <epoch 秒>}`。owner を付けた起動が、ゲームのプロセスを作る直前に書き (`launched.json` と同じく、設定ファイルの有無によらない)、`launched.json` を書いたとき・起動が失敗したときに消します。読む側 (tf3ctl の `status` は `launching` として出す) は `at` から 180 秒たったものを古いとして無視します。
 
 ### ユーザーと同じゲームを使う (`coop`)
 

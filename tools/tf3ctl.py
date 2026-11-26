@@ -212,6 +212,14 @@ this is refused (launch / restart with an owner still write the record: road --i
 mark there). --other-owner-ok sends anyway,
 for a client the others agreed may use that game; the answer (otherOwnerOk) and the game's log line say so.
 
+--purpose TEXT (launch, restart, load, newgame; free text, nothing is refused without it) says what the game is
+used for: launched.json carries it ("purpose", "" when not given; load / newgame --purpose replace it, the owner
+stays). With the configuration file, $XDG_STATE_HOME/tf3ctl/sessions.jsonl (~/.local/state/tf3ctl/) logs the
+game's use, one JSON object a line: "start" (launch / restart), "switch" (load / newgame), "end" (how: quit,
+restart, or gone with "seenGone": true when any later tf3ctl call found the process ended outside it). While a
+launch with an owner waits for the main menu, launching.json beside launched.json says so (status: launching;
+stale after 180 s).
+
 With "coop": true, coop start --reason "..." [--minutes 60] (or launch --coop --reason "...") shares the running game between the user
 and this --owner: the game this owner started, or one a person started from Steam (never another owner's). The
 launch record then carries "coop": {"with", "reason", "since", "until"[, "modified", "changes"]}; it counts until
@@ -926,6 +934,7 @@ def wait_pickup(folder, cid):
 
 
 OWNER = None  # set by main from --owner / TF3CTL_OWNER
+PURPOSE = None  # set by main from --purpose (launch, restart, load, newgame); None: not given
 OTHER_OWNER_OK = False  # set by main from --other-owner-ok
 
 # commands in CHANGES_GAME whose --dry-run still does work in the game (the validator runs for minutes)
@@ -2082,7 +2091,7 @@ def _write_record(record):
     return path
 
 
-def write_launched(pid, owner=None, cmd="launch", now=None):
+def write_launched(pid, owner=None, cmd="launch", now=None, purpose=None):
     """Writes the launch record for pid started by owner. Without an owner there is nothing to record: an older
     record is removed instead. Returns what was done for the command's answer; a failure is a warning."""
     owner = OWNER if owner is None else owner
@@ -2091,13 +2100,284 @@ def write_launched(pid, owner=None, cmd="launch", now=None):
         return dict(gone or {}, written=False, why="no --owner" if not owner else "no game process found")
     path = launched_path()
     record = {"v": 1, "owner": owner, "pid": int(pid), "started_at": int(time.time() if now is None else now),
-              "cmd": cmd}
+              "cmd": cmd, "purpose": (PURPOSE if purpose is None else purpose) or ""}
     try:
         _write_record(record)
     except OSError as e:
         print("warning: could not write the launch record %s: %s" % (path, e), file=sys.stderr)
         return {"written": False, "warning": "could not write %s: %s" % (path, e)}
     return {"written": path, "owner": owner, "pid": int(pid)}
+
+
+def set_launched_purpose(purpose):
+    """load / newgame --purpose: the running game's launch record says what it is used for now (its owner stays).
+    Nothing when there is no record of the running game; a failure is a warning."""
+    try:
+        with launched_lock():
+            rec, _ = read_launched()
+            if rec is None or rec["pid"] not in game_pids():
+                return None
+            rec = dict(rec, purpose=purpose)
+            if rec["owner"] is None:  # a person's game shared through coop: the record names no owner
+                rec = {k: v for k, v in rec.items() if k != "owner"}
+            return _write_record(rec)
+    except OSError as e:
+        print("warning: could not write the purpose into the launch record %s: %s" % (launched_path(), e),
+              file=sys.stderr)
+        return None
+
+
+# The launching mark: launched.json is written only once the probe answered in the main menu, some 15 s after the
+# game's process started. launching.json, next to it, covers that gap: written just before the process is started,
+# removed once launched.json is written or the launch failed. Like launched.json it is written for an --owner only
+# (there is nothing to name without one), with or without the configuration file. Readers take it as stale
+# LAUNCHING_STALE_SEC after its "at" (a tf3ctl killed in the middle of a launch leaves it behind).
+
+LAUNCHING_NAME = "launching.json"
+LAUNCHING_STALE_SEC = 180
+
+
+def launching_path():
+    return os.path.join(os.path.dirname(launched_path()), LAUNCHING_NAME)
+
+
+def write_launching(cmd, now=None):
+    """The launching mark for this --owner; its path, or None (no owner, or a failure: a warning only)."""
+    if not OWNER:
+        return None
+    path = launching_path()
+    folder = os.path.dirname(path)
+    record = {"v": 1, "owner": OWNER, "purpose": PURPOSE or "", "cmd": cmd,
+              "at": int(time.time() if now is None else now)}
+    tmp = None
+    try:
+        _own_private_dir(folder)
+        fd, tmp = tempfile.mkstemp(prefix=".launching-", suffix=".tmp", dir=folder)  # 0600
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(record, f)
+        replace_file(tmp, path)
+        tmp = None
+    except OSError as e:
+        print("warning: could not write the launching mark %s: %s" % (path, e), file=sys.stderr)
+        return None
+    finally:
+        if tmp:
+            _remove_quietly(tmp)
+    return path
+
+
+def remove_launching():
+    try:
+        os.remove(launching_path())
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print("warning: could not remove the launching mark %s: %s" % (launching_path(), e), file=sys.stderr)
+
+
+def read_launching(now=None):
+    """The launching mark while it counts (younger than LAUNCHING_STALE_SEC), else None. Never raises."""
+    now = time.time() if now is None else now
+    try:
+        st = os.lstat(launching_path())
+        if not stat.S_ISREG(st.st_mode) or not owned_by_me(st):
+            return None
+        with open(launching_path(), encoding="utf-8") as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict) or rec.get("v") != 1:
+        return None
+    at = rec.get("at")
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= now - at <= LAUNCHING_STALE_SEC:
+        return None
+    return rec
+
+
+def launching_note():
+    """For status: {"launching": the mark} while a launch through tf3ctl is under way, else {}."""
+    rec = read_launching()
+    return {"launching": rec} if rec else {}
+
+
+# The session log: $XDG_STATE_HOME/tf3ctl/sessions.jsonl (next to publish_history.jsonl), one JSON object a line,
+# appended only, so that who used the game and what for can be read afterwards (and matched by pid and time with
+# other records, such as an fd monitor's). Events: "start" (launch / restart started a process), "switch" (load /
+# newgame in the same process), "end" (how: "quit", "restart", or "gone" when tf3ctl found the process ended
+# outside it, then with "seenGone": true and the time it was found). Written only with the configuration file (a
+# fresh install keeps no log). sessions_open.json beside it holds the started processes not yet ended (their owner
+# and purpose), so that an end is written once per pid, also for a launch without --owner (no launched.json).
+# A failure to write is a warning: the log never stops a command.
+
+SESSIONS_NAME = "sessions.jsonl"
+SESSIONS_OPEN_NAME = "sessions_open.json"
+
+
+def sessions_path():
+    return os.path.join(state_dir(), SESSIONS_NAME)
+
+
+def sessions_open_path():
+    return os.path.join(state_dir(), SESSIONS_OPEN_NAME)
+
+
+def sessions_enabled():
+    return CONFIG_INFO.get("state") == "file"
+
+
+def _iso_utc(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def session_event(event, pid, owner, purpose, at, **extra):
+    at = int(at)
+    rec = {"v": 1, "event": event, "at": at, "atIso": _iso_utc(at), "pid": int(pid), "owner": owner or "",
+           "purpose": purpose or ""}
+    rec.update(extra)
+    return rec
+
+
+def _read_sessions_open():
+    try:
+        with open(sessions_open_path(), encoding="utf-8") as f:
+            got = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        return {}  # a broken file starts again: losing an open entry only loses its end
+    opened = got.get("open") if isinstance(got, dict) else None
+    return {k: v for k, v in opened.items() if isinstance(v, dict)} if isinstance(opened, dict) else {}
+
+
+def _write_sessions_open(opened):
+    path = sessions_open_path()
+    folder = os.path.dirname(path)
+    fd, tmp = tempfile.mkstemp(prefix=".sessions-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"v": 1, "open": opened}, f, sort_keys=True)
+        replace_file(tmp, path)
+        tmp = None
+    finally:
+        if tmp:
+            _remove_quietly(tmp)
+
+
+@contextlib.contextmanager
+def sessions_lock():
+    """The state folder made (0700), and one change of the session log and its open list at a time."""
+    folder = state_dir()
+    os.makedirs(os.path.dirname(folder), exist_ok=True)
+    _own_private_dir(folder)
+    with open(os.path.join(folder, ".sessions.lock"), "a") as f, lock_file(f):
+        yield
+
+
+def _append_sessions(records):
+    if not records:
+        return
+    data = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records).encode("utf-8")
+    fd = os.open(sessions_path(), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+
+
+def _sessions_warn(e):
+    print("warning: could not add to the session log %s: %s" % (sessions_path(), e), file=sys.stderr)
+
+
+def sessions_start(pid, cmd, save=None, at=None):
+    """launch / restart started the game's process pid: a "start" line, and pid on the open list."""
+    if not sessions_enabled() or pid is None:
+        return None
+    at = time.time() if at is None else at
+    try:
+        with sessions_lock():
+            opened = _read_sessions_open()
+            rec = session_event("start", pid, OWNER, PURPOSE, at, cmd=cmd, save=save)
+            _append_sessions([rec])
+            opened[str(int(pid))] = {"owner": OWNER or "", "purpose": PURPOSE or "", "at": int(at)}
+            _write_sessions_open(opened)
+            return rec
+    except OSError as e:
+        _sessions_warn(e)
+        return None
+
+
+def sessions_end(pids, how, now=None, seen_gone=False, **extra):
+    """An "end" line for each of pids still on the open list (none twice), which leave it. Returns the lines."""
+    if not sessions_enabled():
+        return []
+    now = time.time() if now is None else now
+    try:
+        with sessions_lock():
+            opened = _read_sessions_open()
+            out = []
+            for pid in sorted({int(p) for p in pids}):
+                entry = opened.pop(str(pid), None)
+                if entry is None:
+                    continue
+                more = dict(extra, seenGone=True) if seen_gone else dict(extra)
+                out.append(session_event("end", pid, entry.get("owner"), entry.get("purpose"), now, how=how, **more))
+            if out:
+                _append_sessions(out)
+                _write_sessions_open(opened)
+            return out
+    except OSError as e:
+        _sessions_warn(e)
+        return []
+
+
+def sessions_switch(cmd, save=None, purpose=None, now=None):
+    """load / newgame went through in the running game: a "switch" line (the purpose given, else the one the game
+    was started for); a --purpose replaces the open entry's purpose, which its end then carries."""
+    if not sessions_enabled():
+        return None
+    pid = launched_pid()
+    if pid is None:
+        return None
+    now = time.time() if now is None else now
+    try:
+        with sessions_lock():
+            opened = _read_sessions_open()
+            entry = opened.get(str(pid))
+            if purpose is None:
+                purpose = entry.get("purpose") if entry else ""
+            rec = session_event("switch", pid, OWNER, purpose, now, cmd=cmd, save=save)
+            _append_sessions([rec])
+            if entry is not None and entry.get("purpose") != purpose:
+                entry["purpose"] = purpose
+                _write_sessions_open(opened)
+            return rec
+    except OSError as e:
+        _sessions_warn(e)
+        return None
+
+
+def _game_pid_alive(pid):
+    """Whether pid is still the game: on Linux one /proc read (every command looks, so not the whole process list)."""
+    if on_windows():
+        return int(pid) in game_pids()
+    try:
+        with open("/proc/%d/cmdline" % int(pid), "rb") as f:
+            return os.path.basename(f.read().split(b"\0", 1)[0]) == b"TransportFever3"
+    except OSError:
+        return False
+
+
+def sessions_check_gone(now=None):
+    """Any command: the started processes on the open list that are no longer the game ended outside tf3ctl (a
+    crash, a person closed it): one "end" each, how "gone", at the time it was found. Never raises."""
+    try:
+        if not sessions_enabled() or not os.path.exists(sessions_open_path()):
+            return []
+        dead = [int(p) for p in _read_sessions_open() if p.isdigit() and not _game_pid_alive(int(p))]
+        return sessions_end(dead, "gone", now=now, seen_gone=True) if dead else []
+    except Exception as e:  # the log must never stop a command
+        _sessions_warn(e)
+        return []
 
 
 @contextlib.contextmanager
@@ -2282,19 +2562,27 @@ def launched_pid():
     return max(pids, key=lambda p: (process_start(p) or 0, p))
 
 
-def quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False):
-    res = _quit_game(timeout, kill, force)
+def quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, how="quit"):
+    asked = set()
+    res = _quit_game(timeout, kill, force, asked_out=asked)
     gone = remove_launched()  # only reached with the game seen stopped
     if gone:
         res["launchedFile"] = gone
+    # the session log: the processes this quit ended (how: quit, or restart for restart's quit), then any other
+    # that ended unseen before
+    if res.get("how") in ("quit", "kill"):
+        sessions_end(asked, how, **({"killed": True} if res["how"] == "kill" else {}))
+    sessions_check_gone()
     return res
 
 
-def _quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False):
+def _quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, asked_out=None):
     """app.quit through the probe; with kill, SIGKILL when that fails or the game is still there after timeout.
     SIGTERM is no use: the game only opens its quit menu ("Quit requested", 2026-11-16). SIGKILL loses what is
     not saved, so it is refused while another client used the game recently, unless force."""
     asked = set(game_pids())  # SIGKILL goes only to these: the game the quit was checked and sent for
+    if asked_out is not None:
+        asked_out.update(asked)  # quit_game ends these in the session log
     if not asked:
         return {"ok": True, "how": "not running"}
     err = None
@@ -2791,7 +3079,7 @@ def cmd_start(ns, restart):
     check_profile_start(lang)  # --lang '' too; before anything is quit
     out = {"ok": True}
     if restart:
-        out["quit"] = quit_game(ns.quit_timeout, kill=not ns.no_kill, force=ns.force)
+        out["quit"] = quit_game(ns.quit_timeout, kill=not ns.no_kill, force=ns.force, how="restart")
         if out["quit"]["how"] != "not running":
             time.sleep(RELAUNCH_PAUSE_SEC)
     elif game_pids():  # before profile.lua is touched
@@ -2820,9 +3108,24 @@ def cmd_start(ns, restart):
                                      "the game was not running", why), file=sys.stderr)
         out.update(ok=False, profileError=why)
         return out
-    out["launch"] = launch_game(ns.launch_timeout)
-    # the probe answered in the main menu: this owner started the game (cmd is "launch" for restart too)
-    out["launchedFile"] = write_launched(launched_pid())
+    cmd = "restart" if restart else "launch"
+    started = time.time()
+    write_launching(cmd, now=started)
+    logged = False
+    try:
+        out["launch"] = launch_game(ns.launch_timeout)
+        pid = launched_pid()
+        sessions_start(pid, cmd, save=plan[1].get("save") if plan and plan[0] == "load" else None, at=started)
+        logged = True
+        # the probe answered in the main menu: this owner started the game (cmd is "launch" for restart too)
+        out["launchedFile"] = write_launched(pid)
+    finally:
+        remove_launching()
+        if not logged:
+            # the launch failed: a process it started that is still there is in the log too, so that its end is
+            pid = launched_pid() if sessions_enabled() else None
+            if pid is not None and (process_start(pid) or 0) >= started - 1:
+                sessions_start(pid, cmd, save=None, at=started)
     if plan and not out["launchedFile"].get("written") and not OTHER_OWNER_OK and CONFIG["ownerCheck"]:
         # the record says the game is this owner's; without it the load / newgame would be refused anyway
         out.update(ok=False, error="the game started, but the launch record was not written (%s): the %s was not "
@@ -6426,6 +6729,10 @@ class _ExactParser(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
 
 
+PURPOSE_HELP = ("what this game is used for, free text (e2e:SR3-1, shot, measure, publish): into launched.json "
+                "and the session log (sessions.jsonl, with the configuration file); nothing is refused without it")
+
+
 def make_parser():
     p = _ExactParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--owner", default=os.environ.get("TF3CTL_OWNER"),
@@ -6475,6 +6782,7 @@ def make_parser():
     l.add_argument("--dry-run", action="store_true")
     l.add_argument("--wait-for-start", action="store_true", help=WAIT_FOR_START_HELP)
     l.add_argument("--timeout", type=float, default=600)
+    l.add_argument("--purpose", help=PURPOSE_HELP + " (here: replaces the launch record's purpose; the owner stays)")
     ng = sub.add_parser("newgame", help="start a new game (app.startGame); the running game's mods by default")
     ng.add_argument("--climate", help="temperate (default), dry, subarctic, tropical, or a resource name")
     ng.add_argument("--generator", help="terrain generator; default: the base new-game page's first")
@@ -6494,6 +6802,7 @@ def make_parser():
     ng.add_argument("--editor", action="store_true", help="the map editor instead of a game (isMapEditor); its mods: "
                     "the official ones (ug_*) and the probe, not the running game's")
     ng.add_argument("--no-company-init", action="store_true", help=NO_COMPANY_INIT_HELP)
+    ng.add_argument("--purpose", help=PURPOSE_HELP + " (here: replaces the launch record's purpose; the owner stays)")
     fr = sub.add_parser("frame", help="the game's picture with UI, from Steam's background recording (Linux only: "
                         "it looks in Linux's Steam folders)")
     fr.add_argument("--out", required=True, help="image to write (.png or .jpg)")
@@ -6803,6 +7112,7 @@ def make_parser():
         st.add_argument("--no-company-init", action="store_true", help="with --new: " + NO_COMPANY_INIT_HELP)
         st.add_argument("--timeout", type=float, default=900, help="for the load or new game")
         st.add_argument("--launch-timeout", type=float, default=LAUNCH_TIMEOUT_SEC)
+        st.add_argument("--purpose", help=PURPOSE_HELP)
         st.add_argument("--lang", metavar="CODE", help="start in this language (de, en, ja, ...): profile.lua is "
                         "changed for the start and put back after quit or before the next launch / restart")
         if name == "launch":
@@ -7235,6 +7545,15 @@ def _test_module():
     return mod
 
 
+def switched(res, cmd, save):
+    """After a load / newgame that went through: --purpose into the launch record, a "switch" in the session log."""
+    if PURPOSE is not None:
+        path = set_launched_purpose(PURPOSE)
+        if path:
+            res["launchedFile"] = {"purpose": PURPOSE, "written": path}
+    sessions_switch(cmd, save=save, purpose=PURPOSE)
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):  # Windows' console code page cannot show every name in the answers
         enc = (getattr(stream, "encoding", None) or "").lower().replace("-", "").replace("_", "")
@@ -7248,6 +7567,8 @@ def main(argv=None):
     OWNER = ns.owner
     OTHER_OWNER_OK = ns.other_owner_ok
     USER_ASKED = getattr(ns, "user_asked", False)
+    global PURPOSE
+    PURPOSE = getattr(ns, "purpose", None)
     CONFIG, CONFIG_INFO = load_config()  # each run reads it again: a long-lived caller (tests) sees a changed file
     broken = config_broken_text()
     if broken:
@@ -7259,6 +7580,7 @@ def main(argv=None):
         return 2
     for line in test_save_warnings():
         print(line, file=sys.stderr)
+    sessions_check_gone()  # a game that ended outside tf3ctl: its end in the session log, once
     if ns.cmd == "test":  # each step runs through main itself, with its checks
         try:
             return _test_module().cmd_test(ns, main, make_parser, game_log_path, show)
@@ -7302,6 +7624,7 @@ def main(argv=None):
                 res.update(profile_note())
                 res.update(coop_note())
                 res.update(forced_note())
+                res.update(launching_note())
         elif ns.cmd == "poll":
             args = {k: v for k, v in (("idle", ns.idle), ("active", ns.active)) if v is not None}
             res = send("poll", args)
@@ -7325,6 +7648,8 @@ def main(argv=None):
             res = send("info", {"save": ns.save}, timeout=90)
         elif ns.cmd == "load":
             res = replace_game("load", load_args(ns), ns.dry_run, ns.timeout)
+            if not ns.dry_run and res.get("ok"):
+                switched(res, "load", ns.save)
         elif ns.cmd == "newgame":
             if not (ns.dry_run or ns.list or menu_probe(exchange_dir())):
                 # 2026-11-15: app.startGame from inside a running game hit the base's StartGame assertion
@@ -7333,6 +7658,8 @@ def main(argv=None):
                                 "no game is running): use restart --new. --list and --dry-run still work.")
             res = replace_game("newgame", newgame_args(ns), ns.dry_run or ns.list, ns.timeout,
                                company_init=not ns.no_company_init)
+            if not (ns.dry_run or ns.list) and res.get("ok"):
+                switched(res, "newgame", None)
         elif ns.cmd == "entities":
             args = {"kind": ns.kind, "limit": ns.limit}
             if ns.grep:
@@ -7502,8 +7829,8 @@ def main(argv=None):
     except GameNotReady as e:
         print("error: " + str(e), file=sys.stderr)
         out = {"ok": False, "error": str(e), "gameState": e.state}
-        show(dict(out, **config_note(), **profile_note(), **coop_note(), **forced_note()) if ns.cmd == "status"
-             else out)
+        show(dict(out, **config_note(), **profile_note(), **coop_note(), **forced_note(), **launching_note())
+             if ns.cmd == "status" else out)
         return 3
     except ToolError as e:
         print("error: " + str(e), file=sys.stderr)

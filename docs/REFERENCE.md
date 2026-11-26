@@ -2042,7 +2042,9 @@ still let the owner who started the game quit it. A game started by hand from St
   The folder is 0700 and the file 0600; it is written to a temporary file in the same folder and renamed over the
   old one, so a reader never sees half of it.
 - What: one JSON object, `{"v": 1, "owner": "<owner>", "pid": <the game's pid>, "started_at": <epoch seconds>,
-  "cmd": "launch"}` (`cmd` is `launch` for `restart` too; `started_at` is when the probe answered).
+  "cmd": "launch", "purpose": "<text>"}` (`cmd` is `launch` for `restart` too; `started_at` is when the probe
+  answered; `purpose` is `--purpose`, `""` without it, and `load` / `newgame --purpose` replace it while the owner
+  stays).
 - The coop mark (`coop`, above) adds one key, nothing else changes: `"coop": {"with": "<owner>", "reason": "<text>",
   "since": <epoch seconds>, "until": <epoch seconds>}`, and on a person's save also `"modified": true, "changes":
   <count>`. tf3ctl writes `with` as one name; a reader should take a list too. A game a person started gets a
@@ -2062,6 +2064,33 @@ still let the owner who started the game quit it. A game started by hand from St
   remove the record is only a warning on stderr. A record left behind (a crash, a quit by hand) is not to be
   trusted alone: readers should check that the pid is alive and is the game, and, under `/tmp`, that the folder
   and the file belong to them and are 0700 / 0600 (anybody may have made `/tmp/tf3ctl-<uid>` first).
+
+### What the game is used for (`--purpose`, `sessions.jsonl`, `launching.json`)
+
+`launch`, `restart`, `load` and `newgame` take `--purpose TEXT`, free text such as `e2e:SR3-1`, `shot`, `measure`
+or `publish`. Nothing is refused without it. It goes into `launched.json` (above) and into the session log.
+
+- The session log: `$XDG_STATE_HOME/tf3ctl/sessions.jsonl` (`~/.local/state/tf3ctl/`, next to
+  `publish_history.jsonl`), written only when the configuration file exists. It is append-only, one JSON object
+  a line, with `v` 1, `event`, `at` (epoch seconds), `atIso` (UTC), `pid`, `owner` (`""` without one) and
+  `purpose`:
+  - `start`: `launch` / `restart` started the game's process. `cmd` is `launch` or `restart`, and `save` is the
+    `--load` save or `null`. `at` is just before the process was created.
+  - `switch`: a `load` / `newgame` went through in the running game. It has `cmd` and `save`, and `owner` is
+    the owner of the switching command.
+  - `end`: `how` is `quit` (also `--kill`, then with `"killed": true`), `restart` (the old pid, written before the
+    new pid's `start`), or `gone`: any later tf3ctl call found the process ended outside tf3ctl (a crash, closed
+    by hand). A `gone` end carries `"seenGone": true`, and its `at` is when tf3ctl noticed, not when the process ended.
+    Each pid gets one `end` at most.
+
+  The processes started and not yet ended are kept in `sessions_open.json` beside the log, together with their
+  owner and purpose, so a launch without an owner is logged too. A failure to write is a warning on stderr, and
+  the command goes on.
+- The launching mark: `launching.json` beside `launched.json`, `{"v": 1, "owner", "purpose", "cmd": "launch" |
+  "restart", "at": <epoch seconds>}`. It is written just before the game's process is created by a launch with an
+  owner (with or without the configuration file, like `launched.json`), and removed once `launched.json` is
+  written or the launch failed. A reader (tf3ctl's `status` shows it as `launching`) takes it as stale 180 s after
+  `at`.
 
 ### Sharing the game with the user (`coop`)
 
