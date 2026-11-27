@@ -17,6 +17,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -8617,6 +8618,190 @@ class CalendarSpeedArgsTest(unittest.TestCase):
         self.assertIn("M.CALENDAR_FACTORS = { 0, 0.25, 0.5, 1, 2, 4 }", lua)
         self.assertIn("M.CALENDAR_MIN_MS, M.CALENDAR_MAX_MS = %d, %d" % (tf3ctl.CALENDAR_MIN_MS, tf3ctl.CALENDAR_MAX_MS),
                       lua)
+
+
+class CrashedDialogTest(unittest.TestCase):
+    """A crash whose Fatal Error dialog is still open: told from /proc and stdout.txt alone (fake ones here)."""
+    BTIME = 1_800_000_000
+    START = BTIME + 1000.0  # the game's main process
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.proc = os.path.join(self.d, "proc")
+        os.makedirs(self.proc)
+        write(os.path.join(self.proc, "stat"), "cpu 1 2 3\nbtime %d\nprocesses 9\n" % self.BTIME)
+        self.log = os.path.join(self.d, "stdout.txt")
+        write(os.path.join(self.d, "remote_probe__hello_1_1.lua"), "x")
+        os.environ.update(TF3_PROC=self.proc, TF3_LOG=self.log, TF3_REMOTE_DIR=self.d)
+
+    def tearDown(self):
+        for k in ("TF3_PROC", "TF3_LOG", "TF3_REMOTE_DIR", "TF3_ASSUME_RUNNING"):
+            os.environ.pop(k, None)
+
+    def add_proc(self, pid, ppid, threads, start, name=b"./TransportFever3"):
+        d = os.path.join(self.proc, str(pid))
+        os.makedirs(d)
+        with open(os.path.join(d, "cmdline"), "wb") as f:
+            f.write(name + b"\0--script\0x\0")
+        ticks = int(round((start - self.BTIME) * os.sysconf("SC_CLK_TCK")))
+        # field 22 of stat (starttime) is index 19 after the name: state, ppid, 17 others, then it
+        write(os.path.join(d, "stat"), "%d (Main Thread) S %d %s %d 0 0\n" % (pid, ppid, " ".join(["0"] * 17), ticks))
+        write(os.path.join(d, "status"), "Name:\tMain Thread\nState:\tS (sleeping)\nThreads:\t%d\n" % threads)
+
+    @staticmethod
+    def stamp(t):
+        return time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime(t))
+
+    def line(self, t, text, level="MESSAGE ", cont=" "):
+        return "[%s - %s - Main Thread      - Main           ]%s %s" % (self.stamp(t), level, cont, text)
+
+    def write_log(self, lines, age=None):
+        write(self.log, "\n".join(lines) + "\n")
+        if age is not None:
+            t = time.time() - age
+            os.utime(self.log, (t, t))
+
+    def normal_log(self):
+        s = self.START
+        return [self.line(s + 1, "Application startup. Hello!"), self.line(s + 20, "Main menu is ready"),
+                self.line(s + 30, "Loading game from file aom-x"), self.line(s + 60, "Game is ready")]
+
+    def crash_lines(self, t):
+        # as in the 2026-11-27 logs: a multi-line ERROR entry ("]+"), its Location, then the uploaded report
+        return [self.line(t - 5, "Exception type: Fatal error", "VERBOSE ", "+"),
+                "    | Details:",
+                "    + In function: AddEveryNthPoint",
+                self.line(t, "Ungraceful exit", "ERROR   ", "+"),
+                "    + Location: train_fever/src/Game/Application.cpp(1118): operator()",
+                self.line(t + 6, "Uploaded f87f42b1-e07a-463a-b03b-9b81389a38bf_3.json")]
+
+    def run_main(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = tf3ctl.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_running_game_is_running(self):
+        self.add_proc(500, 1, 40, self.START)
+        self.write_log(self.normal_log(), age=0)
+        st = tf3ctl.game_state()
+        self.assertEqual((st["state"], st["gameState"]), ("in_game", "running"))
+        self.assertNotIn("crash", st)
+        self.assertNotIn("crashCheck", st)
+        self.assertEqual(self.run_main(["state", "--crashed"])[:2], (1, ""))
+
+    def test_a_crash_with_its_dialog_open(self):
+        crash_t = int(self.START) + 600
+        self.add_proc(500, 1, 40, self.START)
+        self.add_proc(777, 500, 1, crash_t)  # forked at the crash
+        self.add_proc(900, 1, 3, self.START, name=b"/usr/bin/bash")  # not the game
+        self.write_log(self.normal_log() + self.crash_lines(crash_t), age=120)
+        st = tf3ctl.game_state()
+        self.assertEqual(st["gameState"], "crashed")
+        self.assertEqual(st["state"], "in_game", "the log's own word stays")
+        self.assertEqual(st["crash"], {"since": crash_t, "pids": [500, 777], "log": self.log,
+                                       "evidence": ["ungraceful-exit", "crash-report-uploaded", "forked-child",
+                                                    "log-idle"]})
+        self.assertTrue(st["text"].startswith("crashed: Fatal Error dialog is open since "), st["text"])
+        self.assertIn(time.strftime("%H:%M", time.localtime(crash_t)), st["text"])
+        # the same crash keeps its key: since is the line's time, not the log's mtime, which may move
+        os.utime(self.log, None)
+        st2 = tf3ctl.game_state()
+        self.assertEqual(st2["crash"]["since"], crash_t)
+        self.assertNotIn("log-idle", st2["crash"]["evidence"])
+        self.assertEqual(self.run_main(["state", "--crashed"])[:2], (0, ""))
+        code, out, _ = self.run_main(["state"])
+        self.assertEqual((code, json.loads(out)["gameState"]), (0, "crashed"))
+
+    def test_status_of_a_crashed_game_answers_at_once_without_a_command(self):
+        crash_t = int(self.START) + 600
+        self.add_proc(500, 1, 40, self.START)
+        self.write_log(self.normal_log() + self.crash_lines(crash_t), age=120)
+        t0 = time.time()
+        code, out, err = self.run_main(["status"])
+        self.assertLess(time.time() - t0, 2, "not the pickup timeout")
+        self.assertEqual(code, 3)
+        res = json.loads(out)
+        self.assertEqual((res["ok"], res["gameState"], res["crash"]["since"]), (False, "crashed", crash_t))
+        self.assertEqual(res["crash"]["evidence"], ["ungraceful-exit", "crash-report-uploaded", "log-idle"],
+                         "no child: still crashed, the line alone decides")
+        self.assertIn("error: crashed: Fatal Error dialog is open since", err)
+        self.assertEqual(glob.glob(os.path.join(self.d, "remote_probe__cmd_*")), [], "nothing sent")
+
+    def test_a_frozen_game_is_not_crashed(self):
+        # fd exhaustion and the like: one process, the log stopped long ago, no Ungraceful exit
+        self.add_proc(500, 1, 40, self.START)
+        self.write_log(self.normal_log() + [self.line(self.START + 99, "ERROR-free last line")], age=3600)
+        st = tf3ctl.game_state()
+        self.assertEqual(st["gameState"], "running")
+        self.assertNotIn("crash", st)
+        self.assertEqual(self.run_main(["state", "--crashed"])[0], 1)
+
+    def test_an_earlier_runs_crash_left_in_the_log_is_not_this_run(self):
+        # the new process has started but not yet truncated stdout.txt: its last lines are the old crash
+        old_crash = int(self.START) - 30
+        self.add_proc(500, 1, 40, self.START)
+        self.write_log([self.line(old_crash - 600, "Game is ready")] + self.crash_lines(old_crash), age=30)
+        st = tf3ctl.game_state()
+        self.assertEqual(st["gameState"], "running")
+        self.assertNotIn("crash", st)
+        self.assertEqual(self.run_main(["state", "--crashed"])[0], 1)
+        # once the new run crashes too, its own line counts
+        self.write_log(self.normal_log() + self.crash_lines(int(self.START) + 5), age=60)
+        self.assertEqual(tf3ctl.game_state()["crash"]["since"], int(self.START) + 5)
+
+    def test_the_line_in_the_same_second_as_the_start_counts(self):
+        # whole seconds in the log against a start with a fraction
+        self.add_proc(500, 1, 40, self.START + 0.7)
+        self.write_log(self.crash_lines(int(self.START)), age=60)
+        self.assertEqual(tf3ctl.game_state()["gameState"], "crashed")
+
+    def test_a_start_that_cannot_be_read_claims_no_crash(self):
+        self.add_proc(500, 1, 40, self.START)
+        write(os.path.join(self.proc, "stat"), "cpu 1 2 3\n")  # no btime
+        self.write_log(self.normal_log() + self.crash_lines(int(self.START) + 600), age=60)
+        self.assertEqual(tf3ctl.game_state()["gameState"], "running")
+
+    def test_a_mod_line_that_mentions_the_words_is_not_the_marker(self):
+        self.add_proc(500, 1, 40, self.START)
+        self.write_log(self.normal_log() + [self.line(self.START + 100, "my_mod: avoided an Ungraceful exit")],
+                       age=60)
+        self.assertEqual(tf3ctl.game_state()["gameState"], "running")
+
+    def test_no_game_is_stopped(self):
+        self.write_log(self.normal_log() + self.crash_lines(int(self.START) + 600), age=60)
+        st = tf3ctl.game_state()
+        self.assertEqual(st["gameState"], "stopped")
+        self.assertIn(st["state"], ("closed", "crashed"))
+        self.assertNotIn("crash", st, "the dialog is closed: the old crashed state, not a dialog")
+        self.assertEqual(self.run_main(["state", "--crashed"])[0], 1)
+
+    def test_without_proc_a_crash_cannot_be_told(self):
+        self.add_proc(500, 1, 40, self.START)
+        self.write_log(self.normal_log() + self.crash_lines(int(self.START) + 600), age=60)
+        with unittest.mock.patch.object(tf3ctl, "on_windows", lambda: True), \
+                unittest.mock.patch.object(tf3ctl, "windows_game_pids", lambda: [500]):
+            st = tf3ctl.game_state()
+            self.assertEqual((st["gameState"], st["crashCheck"]), ("running", "unavailable"))
+            self.assertNotIn("crash", st)
+            self.assertEqual(self.run_main(["state", "--crashed"])[0], 2)
+
+    def test_crashed_exits_non_zero_when_it_cannot_read(self):
+        os.environ["TF3_LOG"] = os.path.join(self.d, "missing.txt")
+        self.add_proc(500, 1, 40, self.START)
+        self.assertEqual(self.run_main(["state", "--crashed"])[0], 1)
+        with unittest.mock.patch.object(tf3ctl, "game_pids", lambda: 1 / 0):
+            self.assertEqual(self.run_main(["state", "--crashed"])[0], 2)
+
+    def test_crashed_is_quick_from_the_command_line(self):
+        self.add_proc(500, 1, 40, self.START)
+        self.write_log(self.normal_log() + self.crash_lines(int(self.START) + 600), age=60)
+        t0 = time.time()
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "tf3ctl.py"), "state", "--crashed"],
+                           capture_output=True, text=True, timeout=30)
+        took = time.time() - t0
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        self.assertLess(took, 3, "a watcher gives up after 3 s")
 
 
 if __name__ == "__main__":

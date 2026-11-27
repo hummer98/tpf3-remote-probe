@@ -13,6 +13,7 @@ is separate and does not follow the release version.
 
 - `--purpose TEXT` for `launch`, `restart`, `load` and `newgame`: what the game is used for. It goes into `launched.json` (`"purpose"`, `""` without it) and is never required.
 - The session log `~/.local/state/tf3ctl/sessions.jsonl` (with the configuration file only): `start`, `switch` and `end` lines (`how`: `quit`, `restart`, or `gone` when a later call found the game ended outside tf3ctl), so that who used the game, for what and when can be read afterwards.
+- `gameState` in `state` and `status` (`running`, `stopped`, `crashed`) and `crash` (`since`, `pids`, `evidence`, `log`): a game that crashed and still shows its Fatal Error dialog keeps its process, so it looked running. Told from `/proc` and `stdout.txt` only (an `Ungraceful exit` line newer than the process's start); `status` answers such a game at once with exit 3. `state --crashed` exits 0 only then, for watchers.
 - `launching.json` next to `launched.json` while a launch with an owner waits for the main menu (with the configuration file only; `status` shows it as `launching`; stale after its launch's timeout plus 60 s).
 
 ## [1.1.2] - 2026-11-26

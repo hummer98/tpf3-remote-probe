@@ -219,8 +219,24 @@ python3 tools/tf3ctl.py restart --new --year 1900 --size small --add example_mod
 python3 tools/tf3ctl.py restart --lang de --load my-save   # this start in German (launch takes --lang too)
 python3 tools/tf3ctl.py quit [--kill]
 python3 tools/tf3ctl.py state                         # in_game / menu / loading / main_menu / starting / closed / crashed
+python3 tools/tf3ctl.py state --crashed               # no output; exit 0 only while a Fatal Error dialog is open
 python3 tools/tf3ctl.py restore-profile               # put profile.lua back from --lang's backup now
 ```
+
+`state` and `status` also give `gameState`: `running`, `stopped` (no game process; the old `state` closed or
+crashed) or `crashed`, which means the game crashed and its Fatal Error dialog is still open, so the process stays
+until someone closes it. That is told from `/proc` and `stdout.txt` only, never by asking the probe: an `ERROR ...
+Ungraceful exit` line not older than the start of the game's process (an earlier run's line, still in a
+`stdout.txt` the new run has not rewritten yet, is older). `crash` then gives `since` (that line's time, Unix
+seconds: the same for one crash however often it is read), `pids`, `evidence` (`ungraceful-exit`, and when seen
+`crash-report-uploaded`, `forked-child` (the one-thread process the crash forks), `log-idle`) and `log`; `text`
+says "crashed: Fatal Error dialog is open since HH:MM (close it to end the game)" while `state` keeps the log's word.
+A game frozen without that line (e.g. out of file descriptors) stays `running`. `status` answers a crashed game at
+once with exit 3 and sends nothing; when the probe answers, `gameState` is `running` (on other exit 3 answers
+`gameState` is still the object `state` prints, which has its own `gameState`). Without `/proc` (Windows) a crash is
+not told: `running` with `"crashCheck": "unavailable"`. `state --crashed` prints nothing and only exits: 0 crashed,
+1 running or stopped, 2 cannot tell; it skips the configuration file and the session log. Nothing here closes the
+dialog or kills the game.
 
 `launch` runs `steam -applaunch 3493540 --script hummer_remote_probe::/startup.lua` and waits until the probe
 answers in the main menu; then it loads a save or starts a new game from there. `restart` quits first and, by

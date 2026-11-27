@@ -208,8 +208,23 @@ python3 tools/tf3ctl.py restart --new --year 1900 --size small --add example_mod
 python3 tools/tf3ctl.py restart --lang de --load my-save   # この起動だけドイツ語で (launch にも --lang)
 python3 tools/tf3ctl.py quit [--kill]
 python3 tools/tf3ctl.py state                         # in_game / menu / loading / main_menu / starting / closed / crashed
+python3 tools/tf3ctl.py state --crashed               # 出力なし。Fatal Error のダイアログが出たままのときだけ終了コード 0
 python3 tools/tf3ctl.py restore-profile               # --lang の控えから profile.lua を今戻す
 ```
+
+`state` と `status` は `gameState` も返します: `running`、`stopped` (ゲームのプロセスが無い。これまでの `state`
+の closed・crashed)、`crashed`。`crashed` は、ゲームが落ちて Fatal Error のダイアログが出たままで、閉じるまで
+プロセスが残っている状態です。判定は `/proc` と `stdout.txt` だけで、probe には問い合わせません: ゲームのプロセスの
+開始より古くない `ERROR ... Ungraceful exit` の行があること (前の回の行は、新しい起動がまだ `stdout.txt` を書き直して
+いなくても、開始より古い)。そのとき `crash` に `since` (その行の時刻、Unix 秒。同じクラッシュなら何度読んでも同じ)、
+`pids`、`evidence` (`ungraceful-exit` と、見えたときは `crash-report-uploaded`・`forked-child` (落ちたときに fork
+されるスレッド 1 本のプロセス)・`log-idle`)、`log` が入り、`text` は「crashed: Fatal Error dialog is open since
+HH:MM (close it to end the game)」になります (`state` はログの言葉のまま)。その行の無い固まり (fd の枯渇など) は
+`running` のままです。`status` は落ちたゲームには何も送らず、すぐ終了コード 3 で答えます。probe が答えたときの
+`gameState` は `running` です (ほかの終了コード 3 の答えでは、`gameState` はこれまでどおり `state` の出すオブジェクトで、
+その中に `gameState` があります)。`/proc` の無い機械 (Windows) では判定せず、`running` と `"crashCheck": "unavailable"`
+を返します。`state --crashed` は何も出さず終了コードだけを返します: 0 落ちている、1 動いている・止まっている、
+2 判定できない。設定ファイルとセッションの記録は読みません。ダイアログを閉じる・kill する操作はありません。
 
 `launch` は `steam -applaunch 3493540 --script hummer_remote_probe::/startup.lua` を実行し、probe がメインメニューで
 答えるまで待ってから、そこでセーブをロードするか新しいゲームを始めます。`restart` は先に終了し、終わらなければ既定で

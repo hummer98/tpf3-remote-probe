@@ -1636,11 +1636,12 @@ def game_pids():
     if on_windows():
         return windows_game_pids()
     out = []
-    for pid in os.listdir("/proc"):
+    root = proc_root()
+    for pid in os.listdir(root):
         if not pid.isdigit():
             continue
         try:
-            with open("/proc/%s/cmdline" % pid, "rb") as f:
+            with open(os.path.join(root, pid, "cmdline"), "rb") as f:
                 argv0 = f.read().split(b"\0", 1)[0]
         except OSError:
             continue
@@ -1698,6 +1699,121 @@ def process_start(pid):
         return btime + int(fields[19]) / os.sysconf("SC_CLK_TCK")
     except (OSError, ValueError, IndexError, StopIteration):
         return None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# a crash whose Fatal Error dialog is still open: the process stays until someone closes it, so "is a
+# TransportFever3 process there" says running although nothing runs. Measured 2026-11-27 (two assert crashes):
+# stdout.txt ends with "ERROR ... ]+ Ungraceful exit" (then "+ Location: ..." and "Uploaded <uuid>_3.json") and
+# stops changing; a second TransportFever3 process appears, forked at the crash (one thread, its parent the game);
+# CPU 0. Decided from /proc and stdout.txt alone: the probe in a crashed game does not answer.
+
+UNGRACEFUL_RE = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ) - ERROR\s+-[^\]]*\]\+?\s+Ungraceful exit")
+CRASH_TAIL_BYTES = 256 * 1024  # what follows the line is a few lines (Location, Uploaded): never this much
+CRASH_LOG_IDLE_SEC = 10  # supporting evidence only: a game idle in the main menu writes nothing for long too
+CLOCK_SLACK_SEC = 1  # the log's time has whole seconds, the process start a fraction
+
+
+def proc_root():
+    """/proc, or TF3_PROC (tests: a fake one)."""
+    return os.environ.get("TF3_PROC") or "/proc"
+
+
+def read_proc(pid, root=None):
+    """{"pid", "ppid", "threads", "start"} of one process from <root>/<pid>/stat and status (start: Unix time,
+    None if unknown); None when the process is gone or cannot be read."""
+    root = root or proc_root()
+    try:
+        with open(os.path.join(root, str(pid), "stat")) as f:
+            fields = f.read().rsplit(")", 1)[1].split()  # the name in () may hold spaces
+        threads = None
+        with open(os.path.join(root, str(pid), "status")) as f:
+            for line in f:
+                if line.startswith("Threads:"):
+                    threads = int(line.split()[1])
+                    break
+        ppid = int(fields[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    start = None
+    try:
+        with open(os.path.join(root, "stat")) as f:
+            btime = next(int(l.split()[1]) for l in f if l.startswith("btime "))
+        start = btime + int(fields[19]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        pass
+    return {"pid": int(pid), "ppid": ppid, "threads": threads, "start": start}
+
+
+def log_time(stamp):
+    """Unix time of a log timestamp "YYYY-MM-DD HH:MM:SSZ" (UTC); None if it is not one."""
+    try:
+        import calendar
+        return calendar.timegm(time.strptime(stamp, "%Y-%m-%d %H:%M:%SZ"))
+    except (ValueError, OverflowError, TypeError):
+        return None
+
+
+def crash_from(path, procs, now=None):
+    """The crash dict when the game in procs (read_proc's dicts of the TransportFever3 processes) sits in its
+    Fatal Error dialog, else None. Required: an "Ungraceful exit" line in the log not older than the newest game
+    process (one whose parent is not a game process itself): an earlier run's line, left in a stdout.txt the new
+    run has not truncated yet, is older than that start. The forked child and the idle log only go into evidence:
+    neither is seen without a crash only (the log idles in a quiet menu; the child was seen in both crashes but its
+    absence proves nothing)."""
+    procs = [p for p in procs if p]
+    if not procs or not path:
+        return None
+    pids = {p["pid"] for p in procs}
+    tops = [p for p in procs if p["ppid"] not in pids]
+    starts = [p["start"] for p in tops if p.get("start")]
+    if not starts:
+        return None  # cannot tell this run's lines from an earlier run's: do not claim a crash
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - CRASH_TAIL_BYTES))
+            tail = f.read().decode("utf-8", "replace").splitlines()
+        log_mtime = os.path.getmtime(path)
+    except OSError:
+        return None
+    since, after = None, []
+    for i in range(len(tail) - 1, -1, -1):
+        m = UNGRACEFUL_RE.match(tail[i])
+        if m:
+            since, after = log_time(m.group(1)), tail[i + 1:]
+            break
+    if since is None or since + CLOCK_SLACK_SEC < max(starts):
+        return None
+    evidence = ["ungraceful-exit"]
+    if any(re.search(r"\]\s+Uploaded \S+_3\.json", l) for l in after):
+        evidence.append("crash-report-uploaded")
+    if any(p["ppid"] in pids and p.get("threads") == 1 for p in procs):
+        evidence.append("forked-child")
+    if (now if now is not None else time.time()) - log_mtime >= CRASH_LOG_IDLE_SEC:
+        evidence.append("log-idle")
+    return {"since": since, "pids": sorted(pids), "evidence": evidence, "log": path}
+
+
+def crash_check(path, pids=None):
+    """(gameState, crash, checked): gameState "running", "stopped" or "crashed"; crash the dict for "crashed"
+    (else None); checked False when this machine has no /proc to tell a crash by (Windows), the game then counts
+    as running. Reads /proc and the log only, never asks the probe."""
+    pids = game_pids() if pids is None else pids
+    if not pids:
+        return "stopped", None, True
+    root = proc_root()
+    if on_windows() or not os.path.isdir(root):
+        return "running", None, False
+    crash = crash_from(path, [read_proc(p, root) for p in pids])
+    return ("crashed", crash, True) if crash else ("running", None, True)
+
+
+def crash_text(crash):
+    """The one line people read for a crashed game."""
+    return ("crashed: Fatal Error dialog is open since %s (close it to end the game)"
+            % time.strftime("%H:%M", time.localtime(crash["since"])))
 
 
 def menu_probe(folder, state=None):
@@ -1785,7 +1901,15 @@ def game_state(folder=None):
     except OSError:
         lines, log_mtime = [], None
     state, since, detail = log_state(lines)
-    running = game_running() if not os.environ.get("TF3_ASSUME_RUNNING") else True
+    assumed = bool(os.environ.get("TF3_ASSUME_RUNNING"))
+    running = game_running() if not assumed else True
+    gstate, crash, checked = "running", None, True
+    if not running:
+        gstate = "stopped"
+    elif not assumed or os.environ.get("TF3_PROC"):
+        gstate, crash, checked = crash_check(path)
+        if gstate == "stopped":  # gone between the two looks: the next call says closed
+            gstate = "running"
     if not running:
         dumps = glob.glob(os.path.join(os.path.dirname(path), "*.dmp"))
         newest = max((t for t in (mtime(d) for d in dumps) if t), default=None)
@@ -1798,6 +1922,12 @@ def game_state(folder=None):
         out["text"] += " (for %d s: it may have failed; look at the log)" % age
     if detail:
         out["save"] = detail
+    out["gameState"] = gstate
+    if crash:
+        out["crash"] = crash
+        out["text"] = crash_text(crash)  # "state" keeps the log's word: the log stops where the game crashed
+    if not checked:
+        out["crashCheck"] = "unavailable"  # no /proc (Windows): a crashed game is not told from a running one
     return out
 
 
@@ -7644,7 +7774,10 @@ def make_parser():
     cst.add_argument("--minutes", type=int, default=60, help="how long it counts (1-%d, default 60)" % COOP_MINUTES_MAX)
     cst.add_argument("--reason", required=True, help="what the user and the client do together")
     cps.add_parser("end", help="remove the coop mark (says whether the game was changed during coop)")
-    sub.add_parser("state", help="where the game is (menu, loading, ...), from its log; needs no mod")
+    stp = sub.add_parser("state", help="where the game is (menu, loading, ...), from its log; needs no mod")
+    stp.add_argument("--crashed", action="store_true",
+                     help="print nothing; exit 0 only when the game sits in its Fatal Error dialog after a crash "
+                          "(1 running or stopped, 2 cannot tell). Reads /proc and stdout.txt only")
     sub.add_parser("restore-profile", help="put profile.lua back from the backup launch / restart --lang made (not "
                                            "while the game runs)")
     sub.add_parser("clean", help="remove every probe file; the current load's too when the game is closed, has "
@@ -7672,6 +7805,21 @@ def _test_module():
     return mod
 
 
+def state_crashed():
+    """state --crashed: 0 when the game is crashed with its dialog open, 1 running or stopped, 2 when it cannot
+    be told (no /proc, no log, an error)."""
+    try:
+        path = game_log_path()
+        if not path:
+            return 2
+        gstate, _, checked = crash_check(path)
+    except Exception:  # a watcher only wants yes or no: anything else is "not known to be crashed"
+        return 2
+    if not checked:
+        return 2
+    return 0 if gstate == "crashed" else 1
+
+
 def switched(res, cmd, save):
     """After a load / newgame that went through: --purpose into the launch record, a "switch" in the session log."""
     if PURPOSE is not None:
@@ -7690,6 +7838,9 @@ def main(argv=None):
             except (ValueError, OSError):
                 pass
     ns = make_parser().parse_args(argv)
+    if ns.cmd == "state" and ns.crashed:
+        # before the configuration, the session log and the owner: a quick yes/no for a watcher's hook
+        return state_crashed()
     global OWNER, OTHER_OWNER_OK, USER_ASKED, CONFIG, CONFIG_INFO
     OWNER = ns.owner
     OTHER_OWNER_OK = ns.other_owner_ok
@@ -7745,8 +7896,17 @@ def main(argv=None):
             show({"ok": True, "removed": n, "gameState": st["state"]})
             return 0
         if ns.cmd == "status":
+            st = game_state()
+            if st.get("gameState") == "crashed":
+                # the probe of a crashed game never answers: say so now, not after the pickup timeout
+                print("error: " + st["text"], file=sys.stderr)
+                show(dict({"ok": False, "error": st["text"], "gameState": "crashed", "crash": st["crash"],
+                           "log": st["log"]}, **config_note(), **profile_note(), **coop_note(), **forced_note(),
+                          **launching_note()))
+                return 3
             res = send("status")
             if isinstance(res, dict):
+                res["gameState"] = "running"  # the probe answered
                 res.update(config_note())
                 res.update(profile_note())
                 res.update(coop_note())
