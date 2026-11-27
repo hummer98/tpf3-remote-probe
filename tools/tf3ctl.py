@@ -217,8 +217,8 @@ used for: launched.json carries it ("purpose", "" when not given; load / newgame
 stays). With the configuration file, $XDG_STATE_HOME/tf3ctl/sessions.jsonl (~/.local/state/tf3ctl/) logs the
 game's use, one JSON object a line: "start" (launch / restart), "switch" (load / newgame), "end" (how: quit,
 restart, or gone with "seenGone": true when any later tf3ctl call found the process ended outside it). While a
-launch with an owner waits for the main menu, launching.json beside launched.json says so (status: launching;
-stale after 180 s).
+launch with an owner waits for the main menu, launching.json beside launched.json says so (also with the
+configuration file only; status: launching; stale after the launch's timeout plus 60 s).
 
 With "coop": true, coop start --reason "..." [--minutes 60] (or launch --coop --reason "...") shares the running game between the user
 and this --owner: the game this owner started, or one a person started from Steam (never another owner's). The
@@ -2130,53 +2130,92 @@ def set_launched_purpose(purpose):
 # The launching mark: launched.json is written only once the probe answered in the main menu, some 15 s after the
 # game's process started. launching.json, next to it, covers that gap: written just before the process is started,
 # removed once launched.json is written or the launch failed. Like launched.json it is written for an --owner only
-# (there is nothing to name without one), with or without the configuration file. Readers take it as stale
-# LAUNCHING_STALE_SEC after its "at" (a tf3ctl killed in the middle of a launch leaves it behind).
+# (there is nothing to name without one), and like the session log only with the configuration file (a fresh install
+# writes nothing new). Readers take it as stale after its "deadline" (at + this launch's timeout + LAUNCHING_GRACE_SEC;
+# a tf3ctl killed in the middle of a launch leaves it behind); a mark without one, LAUNCHING_STALE_SEC after "at".
+# Its "id" is this call's: a launch removes only the mark it wrote, not one another owner's launch wrote since.
 
 LAUNCHING_NAME = "launching.json"
 LAUNCHING_STALE_SEC = 180
+LAUNCHING_GRACE_SEC = 60
+LAUNCHING_MAX_SEC = 86400  # a --launch-timeout beyond a day (or inf) still gives a mark that ends
 
 
 def launching_path():
     return os.path.join(os.path.dirname(launched_path()), LAUNCHING_NAME)
 
 
-def write_launching(cmd, now=None):
-    """The launching mark for this --owner; its path, or None (no owner, or a failure: a warning only)."""
-    if not OWNER:
+def launching_wait(timeout):
+    """The launch's timeout as the mark counts it: 0 to LAUNCHING_MAX_SEC (nan as 0)."""
+    try:
+        t = float(timeout or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return min(t, LAUNCHING_MAX_SEC) if t > 0 else 0.0
+
+
+@contextlib.contextmanager
+def launching_lock():
+    """One write or remove of the launching mark at a time."""
+    folder = os.path.dirname(launching_path())
+    _own_private_dir(folder)
+    with open(os.path.join(folder, ".launching.lock"), "a") as f, lock_file(f):
+        yield
+
+
+def write_launching(cmd, now=None, timeout=LAUNCH_TIMEOUT_SEC):
+    """The launching mark for this --owner; its id (for remove_launching), or None (no owner, no configuration
+    file, or a failure: a warning only)."""
+    if not OWNER or not sessions_enabled():
         return None
     path = launching_path()
     folder = os.path.dirname(path)
-    record = {"v": 1, "owner": OWNER, "purpose": PURPOSE or "", "cmd": cmd,
-              "at": int(time.time() if now is None else now)}
+    at = int(time.time() if now is None else now)
+    mark = os.urandom(8).hex()
+    record = {"v": 1, "owner": OWNER, "purpose": PURPOSE or "", "cmd": cmd, "at": at,
+              "deadline": at + int(launching_wait(timeout) + 0.999) + LAUNCHING_GRACE_SEC, "id": mark}
     tmp = None
     try:
-        _own_private_dir(folder)
-        fd, tmp = tempfile.mkstemp(prefix=".launching-", suffix=".tmp", dir=folder)  # 0600
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(record, f)
-        replace_file(tmp, path)
-        tmp = None
+        with launching_lock():
+            fd, tmp = tempfile.mkstemp(prefix=".launching-", suffix=".tmp", dir=folder)  # 0600
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(record, f)
+            replace_file(tmp, path)
+            tmp = None
     except OSError as e:
         print("warning: could not write the launching mark %s: %s" % (path, e), file=sys.stderr)
         return None
     finally:
         if tmp:
             _remove_quietly(tmp)
-    return path
+    return mark
 
 
-def remove_launching():
+def remove_launching(mark):
+    """Removes the launching mark if it is still the one this call wrote (id mark); another launch's is kept."""
+    if not mark:
+        return
+    path = launching_path()
     try:
-        os.remove(launching_path())
+        with launching_lock():
+            try:
+                with open(path, encoding="utf-8") as f:
+                    rec = json.load(f)
+            except FileNotFoundError:
+                return
+            except ValueError:
+                rec = None
+            if isinstance(rec, dict) and rec.get("id") == mark:
+                os.remove(path)
     except FileNotFoundError:
         pass
     except OSError as e:
-        print("warning: could not remove the launching mark %s: %s" % (launching_path(), e), file=sys.stderr)
+        print("warning: could not remove the launching mark %s: %s" % (path, e), file=sys.stderr)
 
 
 def read_launching(now=None):
-    """The launching mark while it counts (younger than LAUNCHING_STALE_SEC), else None. Never raises."""
+    """The launching mark while it counts (not past its deadline; one without a deadline, younger than
+    LAUNCHING_STALE_SEC), else None. Never raises."""
     now = time.time() if now is None else now
     try:
         st = os.lstat(launching_path())
@@ -2189,14 +2228,20 @@ def read_launching(now=None):
     if not isinstance(rec, dict) or rec.get("v") != 1:
         return None
     at = rec.get("at")
-    if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= now - at <= LAUNCHING_STALE_SEC:
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or now < at:
         return None
-    return rec
+    deadline = rec.get("deadline")
+    if isinstance(deadline, bool) or not isinstance(deadline, (int, float)):
+        deadline = at + LAUNCHING_STALE_SEC
+    elif deadline > at + LAUNCHING_MAX_SEC + LAUNCHING_GRACE_SEC:
+        return None  # not one tf3ctl wrote
+    return rec if now <= deadline else None
 
 
 def launching_note():
-    """For status: {"launching": the mark} while a launch through tf3ctl is under way, else {}."""
-    rec = read_launching()
+    """For status: {"launching": the mark} while a launch through tf3ctl is under way, else {} (also without the
+    configuration file, which nothing then writes)."""
+    rec = read_launching() if sessions_enabled() else None
     return {"launching": rec} if rec else {}
 
 
@@ -2410,14 +2455,14 @@ def sessions_mark_ending(pids, how):
         _sessions_warn(e)
 
 
-def sessions_check_gone(now=None):
+def sessions_check_gone(now=None, skip=None):
     """Any command: the started processes on the open list that are no longer the game ended outside tf3ctl (a
     crash, a person closed it): one "end" each, how "gone", at the time it was found. Never raises."""
     try:
         if not sessions_enabled() or not os.path.exists(sessions_open_path()):
             return []
         dead = [int(p) for p, entry in _read_sessions_open().items()
-                if p.isdigit() and not _session_alive(int(p), entry)]
+                if p.isdigit() and int(p) not in (skip or ()) and not _session_alive(int(p), entry)]
         return sessions_end(dead, "gone", now=now, seen_gone=True) if dead else []
     except Exception as e:  # the log must never stop a command
         _sessions_warn(e)
@@ -2606,7 +2651,9 @@ def launched_pid():
     return max(pids, key=lambda p: (process_start(p) or 0, p))
 
 
-def quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, how="quit"):
+def quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, how="quit", defer_end=None):
+    """defer_end: a dict that gets the ended pids ("pids", "extra") instead of their "end" lines, for restart,
+    which writes them once it knows whether a new process is started (how restart) or not (how quit)."""
     asked = set()
     # the session log: the processes about to be quit are marked first, so that another tf3ctl call that sees them
     # gone while this one still waits writes their end as this quit (how), not as "gone"
@@ -2621,8 +2668,12 @@ def quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, how="quit"):
     # the session log: the processes this quit ended (how: quit, or restart for restart's quit), then any other
     # that ended unseen before
     if res.get("how") in ("quit", "kill"):
-        sessions_end(asked, how, **({"killed": True} if res["how"] == "kill" else {}))
-    sessions_check_gone()
+        extra = {"killed": True} if res["how"] == "kill" else {}
+        if defer_end is None:
+            sessions_end(asked, how, **extra)
+        else:
+            defer_end.update(pids=set(asked), extra=extra)
+    sessions_check_gone(skip=defer_end.get("pids") if defer_end else None)
     return res
 
 
@@ -3130,8 +3181,28 @@ def cmd_start(ns, restart):
     lang = getattr(ns, "lang", None)
     check_profile_start(lang)  # --lang '' too; before anything is quit
     out = {"ok": True}
+    quit_ended = {}  # restart: the "end" of the quit game waits for whether a new one is started
+
+    def end_quit(how):
+        if quit_ended.get("pids"):
+            with contextlib.suppress(Exception):
+                sessions_end(quit_ended["pids"], how, **quit_ended["extra"])
+        quit_ended.clear()
+
     if restart:
-        out["quit"] = quit_game(ns.quit_timeout, kill=not ns.no_kill, force=ns.force, how="restart")
+        out["quit"] = quit_game(ns.quit_timeout, kill=not ns.no_kill, force=ns.force, how="restart",
+                                defer_end=quit_ended)
+        # until the new process is about to be started this restart has only quit: another call that finds the
+        # old process gone meanwhile writes "quit", and so does any way out before the launch (the finally below)
+        sessions_mark_ending(quit_ended.get("pids"), "quit")
+    try:
+        return _cmd_start_after_quit(ns, restart, plan, coop, lang, out, end_quit)
+    finally:
+        end_quit("quit")
+
+
+def _cmd_start_after_quit(ns, restart, plan, coop, lang, out, end_quit):
+    if restart:
         if out["quit"]["how"] != "not running":
             time.sleep(RELAUNCH_PAUSE_SEC)
     elif game_pids():  # before profile.lua is touched
@@ -3159,10 +3230,12 @@ def cmd_start(ns, restart):
         print("error: %s, but %s" % ("the game quit" if out["quit"]["how"] != "not running" else
                                      "the game was not running", why), file=sys.stderr)
         out.update(ok=False, profileError=why)
+        end_quit("quit")  # no new process: the restart only quit
         return out
+    end_quit("restart")
     cmd = "restart" if restart else "launch"
     started = time.time()
-    write_launching(cmd, now=started)
+    mark = write_launching(cmd, now=started, timeout=ns.launch_timeout)
     logged = False
     try:
         out["launch"] = launch_game(ns.launch_timeout)
@@ -3172,7 +3245,7 @@ def cmd_start(ns, restart):
         # the probe answered in the main menu: this owner started the game (cmd is "launch" for restart too)
         out["launchedFile"] = write_launched(pid)
     finally:
-        remove_launching()
+        remove_launching(mark)
         if not logged:
             # the launch failed: a process it started that is still there is in the log too, so that its end is.
             # Nothing here may hide the launch's own error.

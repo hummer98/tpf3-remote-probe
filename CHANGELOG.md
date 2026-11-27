@@ -13,7 +13,7 @@ is separate and does not follow the release version.
 
 - `--purpose TEXT` for `launch`, `restart`, `load` and `newgame`: what the game is used for. It goes into `launched.json` (`"purpose"`, `""` without it) and is never required.
 - The session log `~/.local/state/tf3ctl/sessions.jsonl` (with the configuration file only): `start`, `switch` and `end` lines (`how`: `quit`, `restart`, or `gone` when a later call found the game ended outside tf3ctl), so that who used the game, for what and when can be read afterwards.
-- `launching.json` next to `launched.json` while a launch with an owner waits for the main menu (`status` shows it as `launching`; stale after 180 s).
+- `launching.json` next to `launched.json` while a launch with an owner waits for the main menu (with the configuration file only; `status` shows it as `launching`; stale after its launch's timeout plus 60 s).
 
 ## [1.1.2] - 2026-11-26
 

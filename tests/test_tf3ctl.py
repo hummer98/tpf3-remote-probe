@@ -3601,7 +3601,7 @@ class LanguageTest(unittest.TestCase):
             return {"ok": True, "menu": True}
         tf3ctl.launch_game = fake_launch
 
-        def fake_quit(timeout=None, kill=False, force=False, how="quit"):
+        def fake_quit(timeout=None, kill=False, force=False, how="quit", defer_end=None):
             if not self.pids:
                 return {"ok": True, "how": "not running"}
             self.pids.clear()
@@ -4548,6 +4548,20 @@ class SessionLogTest(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(self.state, "tf3ctl")))
             self.assertFalse(os.path.exists(self.launched), "the launch record works as before: quit removed it")
 
+    def test_without_the_configuration_file_there_is_no_launching_mark_and_status_shows_none(self):
+        tf3ctl.OWNER = "alice"
+        tf3ctl.write_launching("launch")  # one left by a configured run
+        self.assertIn("launching", tf3ctl.launching_note())
+        with unittest.mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self.state}):
+            os.environ.pop("TF3CTL_CONFIG")
+            tf3ctl.CONFIG, tf3ctl.CONFIG_INFO = tf3ctl.load_config()
+            self.assertEqual(tf3ctl.launching_note(), {}, "the fresh install's status as before")
+            os.remove(self.launching)
+            self.launches(51, check=lambda: self.assertFalse(os.path.exists(self.launching)))
+            tf3ctl.cmd_start(self.start_ns(), restart=False)
+            self.assertIsNone(tf3ctl.write_launching("launch"))
+            self.assertFalse(os.path.exists(self.launching))
+
     def test_an_unwritable_state_folder_is_only_a_warning(self):
         write(os.path.join(self.state, "tf3ctl"), "a file where the state folder goes")
         tf3ctl.OWNER = "alice"
@@ -4616,6 +4630,36 @@ class SessionLogTest(unittest.TestCase):
             tf3ctl.cmd_start(self.start_ns(), restart=False)
         self.assertEqual(self.lines(), [])
         self.assertFalse(os.path.exists(self.launching))
+
+    def test_a_failed_launch_does_not_log_a_game_that_was_running_before_it(self):
+        tf3ctl.OWNER = "alice"
+
+        def an_older_game_turns_up(timeout):
+            # not seen by the "already running" check, but there by the time the launch failed: started an hour ago
+            self.pids[:] = [74]
+            tf3ctl.process_start = lambda pid: time.time() - 3600
+            raise tf3ctl.ToolError("no menu hello")
+        tf3ctl.launch_game = an_older_game_turns_up
+        with self.assertRaises(tf3ctl.ToolError):
+            tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.assertEqual(self.lines(), [])
+        self.assertEqual(tf3ctl._read_sessions_open(), {})
+
+    def test_a_failed_restart_does_not_log_a_game_that_was_running_before_it(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(75)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.quits()
+
+        def an_older_game_turns_up(timeout):
+            self.pids[:] = [76]
+            tf3ctl.process_start = lambda pid: time.time() - 3600
+            raise tf3ctl.ToolError("no menu hello")
+        tf3ctl.launch_game = an_older_game_turns_up
+        with unittest.mock.patch.object(tf3ctl, "RELAUNCH_PAUSE_SEC", 0), self.assertRaises(tf3ctl.ToolError):
+            tf3ctl.cmd_start(self.start_ns(), restart=True)
+        self.assertEqual([(l["event"], l["pid"], l.get("how")) for l in self.lines()],
+                         [("start", 75, None), ("end", 75, "restart")])
 
     def test_a_launch_without_an_owner_writes_no_launching_mark(self):
         self.launches(73, check=lambda: self.assertFalse(os.path.exists(self.launching)))
@@ -4717,7 +4761,7 @@ class SessionLogTest(unittest.TestCase):
 
     def test_a_stale_or_broken_launching_mark_is_ignored(self):
         tf3ctl.OWNER = "alice"
-        tf3ctl.write_launching("launch", now=time.time() - tf3ctl.LAUNCHING_STALE_SEC - 1)
+        tf3ctl.write_launching("launch", now=time.time() - 10 - tf3ctl.LAUNCHING_GRACE_SEC - 1, timeout=10)
         self.assertTrue(os.path.exists(self.launching))
         self.assertIsNone(tf3ctl.read_launching())
         self.assertEqual(tf3ctl.launching_note(), {})
@@ -4727,6 +4771,115 @@ class SessionLogTest(unittest.TestCase):
         self.assertIsNone(tf3ctl.read_launching())
         tf3ctl.write_launching("launch", now=time.time() + 600)
         self.assertIsNone(tf3ctl.read_launching(), "from the future: not trusted")
+
+    def test_the_launching_mark_lasts_as_long_as_its_launch_may_wait(self):
+        tf3ctl.OWNER = "alice"
+        at = int(time.time()) - 400
+        tf3ctl.write_launching("launch", now=at, timeout=600)  # --launch-timeout 600: a slow start
+        rec = json.loads(read(self.launching))
+        self.assertEqual(rec["deadline"], at + 600 + tf3ctl.LAUNCHING_GRACE_SEC)
+        self.assertEqual(tf3ctl.read_launching()["at"], at, "past the old 180 s, within its own deadline")
+        self.assertIsNone(tf3ctl.read_launching(now=at + 600 + tf3ctl.LAUNCHING_GRACE_SEC + 1))
+        default = tf3ctl.write_launching("launch", now=at)
+        self.assertTrue(default)
+        self.assertEqual(json.loads(read(self.launching))["deadline"],
+                         at + tf3ctl.LAUNCH_TIMEOUT_SEC + tf3ctl.LAUNCHING_GRACE_SEC)
+        # the form without a deadline (an older tf3ctl): at + LAUNCHING_STALE_SEC as before
+        old = {"v": 1, "owner": "alice", "purpose": "", "cmd": "launch", "at": at}
+        write(self.launching, json.dumps(old))
+        self.assertIsNone(tf3ctl.read_launching())
+        self.assertEqual(tf3ctl.read_launching(now=at + tf3ctl.LAUNCHING_STALE_SEC)["at"], at)
+        self.assertIsNone(tf3ctl.read_launching(now=at + tf3ctl.LAUNCHING_STALE_SEC + 1))
+
+    def test_the_launch_passes_its_timeout_to_the_mark(self):
+        tf3ctl.OWNER = "alice"
+        seen = []
+        self.launches(88, check=lambda: seen.append(json.loads(read(self.launching))))
+        tf3ctl.cmd_start(self.start_ns(launch_timeout=900), restart=False)
+        self.assertEqual(seen[0]["deadline"] - seen[0]["at"], 900 + tf3ctl.LAUNCHING_GRACE_SEC)
+
+    def test_a_launch_removes_only_its_own_launching_mark(self):
+        tf3ctl.OWNER = "alice"
+
+        def another_owner_launches_meanwhile_then_this_one_fails(timeout):
+            tf3ctl.OWNER = "bob"
+            tf3ctl.write_launching("launch")
+            tf3ctl.OWNER = "alice"
+            raise tf3ctl.ToolError("the probe did not answer")
+        tf3ctl.launch_game = another_owner_launches_meanwhile_then_this_one_fails
+        with self.assertRaises(tf3ctl.ToolError):
+            tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.assertEqual(json.loads(read(self.launching))["owner"], "bob", "bob's mark is kept")
+        mine = tf3ctl.write_launching("launch")
+        tf3ctl.remove_launching("not-" + mine)
+        self.assertTrue(os.path.exists(self.launching))
+        tf3ctl.remove_launching(mine)
+        self.assertFalse(os.path.exists(self.launching))
+        tf3ctl.remove_launching(mine)  # already gone: nothing
+        tf3ctl.remove_launching(None)
+
+    def test_a_restart_whose_old_game_another_call_sees_gone_before_the_launch_ends_as_quit(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(90)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.quits()
+
+        def another_call_looks(sec):
+            tf3ctl.sessions_check_gone()  # a status of another client during the pause
+
+        def bad_profile(lang, profile):
+            raise tf3ctl.ToolError("profile.lua: no language line")
+        with unittest.mock.patch.object(tf3ctl.time, "sleep", another_call_looks), \
+                unittest.mock.patch.object(tf3ctl, "set_profile_language", bad_profile), \
+                unittest.mock.patch.object(tf3ctl, "profile_path", lambda: os.path.join(self.x, "profile.lua")), \
+                unittest.mock.patch.object(tf3ctl, "check_profile_start", lambda lang: None):
+            self.quiet(tf3ctl.cmd_start, self.start_ns(lang="de"), restart=True)
+        ends = [(l["pid"], l["how"], l.get("seenGone")) for l in self.lines() if l["event"] == "end"]
+        self.assertEqual(ends, [(90, "quit", None)])
+
+    def test_a_restart_stopped_before_the_launch_still_ends_its_old_game_then(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(91)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.quits()
+
+        def ctrl_c(sec):
+            raise KeyboardInterrupt
+        with unittest.mock.patch.object(tf3ctl.time, "sleep", ctrl_c), self.assertRaises(KeyboardInterrupt):
+            tf3ctl.cmd_start(self.start_ns(), restart=True)
+        self.assertEqual([(l["event"], l["pid"], l.get("how")) for l in self.lines()],
+                         [("start", 91, None), ("end", 91, "quit")])
+        self.assertEqual(tf3ctl._read_sessions_open(), {})
+
+    def test_an_endless_launch_timeout_gives_a_mark_that_ends(self):
+        tf3ctl.OWNER = "alice"
+        at = int(time.time())
+        for t in (float("inf"), float("nan"), -5, None, 10 ** 12):
+            self.assertTrue(tf3ctl.write_launching("launch", now=at, timeout=t), t)
+            d = json.loads(read(self.launching))["deadline"]
+            self.assertLessEqual(d, at + tf3ctl.LAUNCHING_MAX_SEC + tf3ctl.LAUNCHING_GRACE_SEC, t)
+        rec = {"v": 1, "owner": "alice", "purpose": "", "cmd": "launch", "at": at, "deadline": at + 10 ** 9}
+        write(self.launching, json.dumps(rec))
+        self.assertIsNone(tf3ctl.read_launching(), "a deadline no tf3ctl writes")
+
+    def test_a_restart_that_stopped_after_the_quit_ends_as_quit(self):
+        tf3ctl.OWNER = "alice"
+        self.launches(89)
+        tf3ctl.cmd_start(self.start_ns(), restart=False)
+        self.quits()
+
+        def bad_profile(lang):
+            raise tf3ctl.ToolError("profile.lua: no language line")
+        tf3ctl.launch_game = lambda timeout: self.fail("no launch after the profile error")
+        with unittest.mock.patch.object(tf3ctl, "RELAUNCH_PAUSE_SEC", 0), \
+                unittest.mock.patch.object(tf3ctl, "set_profile_language", lambda lang, profile: bad_profile(lang)), \
+                unittest.mock.patch.object(tf3ctl, "profile_path", lambda: os.path.join(self.x, "profile.lua")), \
+                unittest.mock.patch.object(tf3ctl, "check_profile_start", lambda lang: None):
+            res, _ = self.quiet(tf3ctl.cmd_start, self.start_ns(lang="de"), restart=True)
+        self.assertIn("profileError", res)
+        got = [(l["event"], l["pid"], l.get("how")) for l in self.lines()]
+        self.assertEqual(got, [("start", 89, None), ("end", 89, "quit")], "no new process: a quit, not a restart")
+        self.assertEqual(tf3ctl._read_sessions_open(), {})
 
 
 class LaunchEndToEndTest(unittest.TestCase):

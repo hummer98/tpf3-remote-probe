@@ -2075,11 +2075,15 @@ or `publish`. Nothing is refused without it. It goes into `launched.json` (above
   a line, with `v` 1, `event`, `at` (epoch seconds), `atIso` (UTC), `pid`, `owner` (`""` without one) and
   `purpose`:
   - `start`: `launch` / `restart` started the game's process. `cmd` is `launch` or `restart`, and `save` is the
-    `--load` save or `null`. `at` is just before the process was created.
+    save asked for with `--load`, or `null`. It is written before the load is sent, so a load that then fails still
+    leaves the asked save here (the command's answer says the load failed). `at` is just before the process was
+    created.
   - `switch`: a `load` / `newgame` went through in the running game. It has `cmd` and `save`, and `owner` is
-    the owner of the switching command.
+    the owner of the switching command. A game started outside tf3ctl (from Steam) has no `start`, so its pid
+    may have only `switch` lines (and no `end`).
   - `end`: `how` is `quit` (also `--kill`, then with `"killed": true`), `restart` (the old pid, written before the
-    new pid's `start`), or `gone`: any later tf3ctl call found the process ended outside tf3ctl (a crash, closed
+    new pid's `start`; a `restart` that stops after its quit and before it starts the game again, such as on a
+    `--lang` error or Ctrl-C, writes `quit`, also when another call found the old process gone meanwhile), or `gone`: any later tf3ctl call found the process ended outside tf3ctl (a crash, closed
     by hand). A `gone` end carries `"seenGone": true`, and its `at` is when tf3ctl noticed, not when the process ended.
     Each pid gets one `end` at most. A process that another call finds ended while a `quit` / `restart` waits for it
     is ended with that `how`. A pid whose process started more than 600 s after its `start` belongs to another
@@ -2089,10 +2093,13 @@ or `publish`. Nothing is refused without it. It goes into `launched.json` (above
   owner and purpose, so a launch without an owner is logged too. A failure to write is a warning on stderr, and
   the command goes on.
 - The launching mark: `launching.json` beside `launched.json`, `{"v": 1, "owner", "purpose", "cmd": "launch" |
-  "restart", "at": <epoch seconds>}`. It is written just before the game's process is created by a launch with an
-  owner (with or without the configuration file, like `launched.json`), and removed once `launched.json` is
-  written or the launch failed. A reader (tf3ctl's `status` shows it as `launching`) takes it as stale 180 s after
-  `at`.
+  "restart", "at": <epoch seconds>, "deadline": <epoch seconds>, "id"}`. It is written just before the game's
+  process is created by a launch with an owner, only when the configuration file exists (like the session log;
+  `status` shows it only then), and removed once `launched.json` is written or the launch failed. A launch removes
+  only the mark it wrote (its `id`), not one written meanwhile by another owner's launch. `deadline` is `at` plus
+  that launch's timeout (`--launch-timeout`, 240 s by default, a day at most) plus 60 s. A reader (tf3ctl's `status` shows it
+  as `launching`) ignores it after `deadline`, or one from the future; a mark without `deadline` (an older
+  tf3ctl) is stale 180 s after `at`.
 
 ### Sharing the game with the user (`coop`)
 
