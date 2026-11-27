@@ -193,6 +193,87 @@ class CommandFileTest(unittest.TestCase):
             tf3ctl.load_args(p)
 
 
+class ModNameTest(unittest.TestCase):
+    """A MOD name given to load / newgame / launch / restart: a local/mods folder name goes to the game as its modId
+    (2026-11-27: the game asserted in GetModDesc on a folder name, ModRep.cpp:347). Other names go unchanged."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.root = os.path.join(self.d, "Steam", "userdata", "1", tf3ctl.APP_ID, "local")
+        os.makedirs(os.path.join(self.root, "mods"))
+        patch = unittest.mock.patch.object(tf3ctl, "userdata_roots", lambda: [self.root])
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(shutil.rmtree, self.d, True)
+
+    def put_mod(self, folder, text):
+        path = os.path.join(self.root, "mods", folder)
+        os.makedirs(path, exist_ok=True)
+        write(os.path.join(path, "mod.json"), text)
+
+    def named(self, name):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            got = tf3ctl.mod_id_name(name)
+        return got, err.getvalue()
+
+    def test_a_folder_name_becomes_its_modid_with_a_note(self):
+        self.put_mod("hummer_bus_hub_planner_1", json.dumps({"modId": "hummer_bus_hub_planner"}))
+        got, err = self.named("hummer_bus_hub_planner_1")
+        self.assertEqual(got, "hummer_bus_hub_planner")
+        self.assertIn("hummer_bus_hub_planner_1", err)
+        self.assertIn("sent as its modId", err)
+
+    def test_a_modid_and_an_unknown_name_are_sent_as_given(self):
+        self.put_mod("example_mod", json.dumps({"modId": "example_mod"}))
+        self.assertEqual(self.named("example_mod"), ("example_mod", ""), "folder and modId agree: nothing to say")
+        self.assertEqual(self.named("ug_legacy_ships"), ("ug_legacy_ships", ""), "no folder (an official mod): as given")
+        self.assertEqual(self.named(""), ("", ""))
+
+    def test_a_mod_json_that_cannot_be_used_keeps_the_name(self):
+        cases = {"broken": "{", "no_id": json.dumps({"name": "x"}), "number": json.dumps({"modId": 7}),
+                 "empty": json.dumps({"modId": ""}), "list": json.dumps(["modId", "x"])}
+        for folder, text in cases.items():
+            self.put_mod(folder, text)
+            self.assertEqual(self.named(folder), (folder, ""), folder)
+        os.makedirs(os.path.join(self.root, "mods", "not_utf8"))
+        with open(os.path.join(self.root, "mods", "not_utf8", "mod.json"), "wb") as f:
+            f.write(b"\xff\xfe{")
+        self.assertEqual(self.named("not_utf8"), ("not_utf8", ""))
+
+    def test_names_that_are_not_plain_folder_names_are_not_opened(self):
+        self.put_mod("a", json.dumps({"modId": "nested"}))
+        os.makedirs(os.path.join(self.root, "mods", "a", "b"))
+        write(os.path.join(self.root, "mods", "a", "b", "mod.json"), json.dumps({"modId": "nested2"}))
+        for name in ("a/b", "a\\b", "..", "."):
+            self.assertEqual(self.named(name), (name, ""), name)
+
+    def test_load_and_launch_names_go_through_it(self):
+        self.put_mod("hummer_bus_hub_planner_1", json.dumps({"modId": "hummer_bus_hub_planner"}))
+        self.put_mod("hummer_remote_probe_1", json.dumps({"modId": "hummer_remote_probe"}))
+        self.put_mod("hummer_age_of_mobility_1", json.dumps({"modId": "hummer_age_of_mobility"}))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            args = tf3ctl.load_args(argparse.Namespace(
+                save="s", set_mods="hummer_age_of_mobility_1,ug_x", add=["hummer_bus_hub_planner_1"],
+                remove=["ug_y"], param=["hummer_age_of_mobility_1:dev_tests=2", ":map.size=4"], dry_run=True))
+        self.assertEqual(args["mods"], {"set": ["hummer_age_of_mobility", "ug_x"],
+                                        "add": ["hummer_bus_hub_planner"], "remove": ["ug_y"]})
+        self.assertEqual(args["params"], {"hummer_age_of_mobility": {"dev_tests": 2}, "": {"map.size": 4}})
+        self.assertEqual(err.getvalue().count("note:"), 2, "one note per changed name: " + err.getvalue())
+        cmd, plan = tf3ctl.start_args(argparse.Namespace(
+            load=None, new=True, add=["hummer_bus_hub_planner_1"], remove=[], set_mods=None, param=[], climate=None,
+            generator=None, size="tiny", year=None, seed=None, no_towns=False, no_industries=False, list=False,
+            dry_run=False, tutorial=False, editor=False, wait_for_start=False))
+        self.assertEqual((cmd, plan["mods"]), ("newgame", {"add": ["hummer_bus_hub_planner"]}))
+
+    def test_removing_the_probe_by_its_folder_name_is_still_refused(self):
+        self.put_mod("hummer_remote_probe_1", json.dumps({"modId": "hummer_remote_probe"}))
+        ns = argparse.Namespace(save="s", set_mods=None, add=[], remove=["hummer_remote_probe_1"], param=[], dry_run=False)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(tf3ctl.ToolError):
+            tf3ctl.load_args(ns)
+
+
 def read(path):
     with open(path, encoding="utf-8") as f:
         return f.read()

@@ -1943,24 +1943,60 @@ def parse_param(s):
         raise ToolError(f"--param must look like mod:key=index (1-based), got {s!r}")
 
 
+def mod_id_for_folder(name):
+    """The modId that the local/mods folder called name has in its mod.json, when it differs from the name; None for
+    no such folder, a name that is no plain folder name, or a mod.json that cannot be read (the name is then sent as
+    given)."""
+    if not name or name in (".", "..") or "/" in name or "\\" in name:
+        return None
+    for root in userdata_roots():
+        path = os.path.join(root, "mods", name, "mod.json")
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                mod_id = json.load(f).get("modId")
+        except (OSError, ValueError, AttributeError):
+            return None
+        return mod_id if isinstance(mod_id, str) and mod_id and mod_id != name else None
+    return None
+
+
+def mod_id_name(name, said=None):
+    """A MOD name as the game takes it: its modId. The game finds a mod by modId only, and a folder name sent as one
+    made it assert in GetModDesc (ModRep.cpp:347, 2026-11-27: launch --new --add <folder>). So a folder whose mod.json
+    names another modId is sent as that modId, and the change is said on stderr: once per name, as said (a dict the
+    caller keeps for one command, --param may name the same MOD again). Any other name goes unchanged."""
+    if said is None:
+        said = {}
+    if name not in said:
+        mod_id = mod_id_for_folder(name)
+        said[name] = name if mod_id is None else mod_id
+        if mod_id is not None:
+            print("note: %s is the folder name of MOD %s: sent as its modId" % (name, mod_id), file=sys.stderr)
+    return said[name]
+
+
 def load_args(ns):
     args = {"save": ns.save}
     mods = {}
+    said = {}
     if ns.set_mods is not None:
-        mods["set"] = [m for m in ns.set_mods.split(",") if m]
+        mods["set"] = [mod_id_name(m, said) for m in ns.set_mods.split(",") if m]
     if ns.add:
-        mods["add"] = ns.add
+        mods["add"] = [mod_id_name(m, said) for m in ns.add]
     if ns.remove:
-        if SELF_MOD in ns.remove:
+        removed = [mod_id_name(m, said) for m in ns.remove]
+        if SELF_MOD in removed:
             raise ToolError("the remote probe cannot remove itself: nothing would answer after the load")
-        mods["remove"] = ns.remove
+        mods["remove"] = removed
     if mods:
         args["mods"] = mods
     if ns.param:
         params = {}
         for p in ns.param:
             mod, key, idx = parse_param(p)
-            params.setdefault(mod, {})[key] = idx
+            params.setdefault(mod_id_name(mod, said), {})[key] = idx
         # the probe's game script listens for running-costs writes with this on (and may keep its subscription in
         # the save): never on a person's save. A new game (save None) may: it is a test until saved, and
         # running-costs writes only once it is loaded from a test save's name

@@ -156,6 +156,11 @@ one out, an `--add` of one already in is not added twice), `--set-mods` replaces
 with the probe and the `--add` ones only, as before. Why: a test game without them is not the game players have
 (measured 2026-11-26: `launch --new` started with the probe alone).
 
+A MOD name given to `--add`, `--remove`, `--set-mods` or `--param` (`launch`, `restart`, `load`, `newgame`) is sent as
+its modId. When `local/mods/<name>/mod.json` names another modId, the folder name is replaced by it and stderr says so
+(`--dry-run` shows the modId). The game finds a mod by modId only: a folder name sent as one made it assert in
+GetModDesc (ModRep.cpp:347, 2026-11-27). A name with no such folder, or a `mod.json` that cannot be read, is sent as given.
+
 A new game gets the town and industry placement the base new-game page computes from the base settings
 (`locations.towns.frequency`, `locations.towns.populationDensity`, `locations.industry.initialIndustryDensity`,
 1-based levels, default 3): `townFrequency`, `populationDensity` and `industryDensity` through the base's

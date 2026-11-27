@@ -149,6 +149,11 @@ python3 tools/tf3ctl.py launch --new --editor --size tiny --no-towns --no-indust
 始めます。理由: 公式の MOD の無い試験のゲームは、プレイヤーのゲームと違う (2026-11-26 の計測: `launch --new` は probe
 だけで始まった)。
 
+`--add` / `--remove` / `--set-mods` / `--param` に渡す MOD の名前 (`launch`・`restart`・`load`・`newgame`) は、modId にして送ります。
+`local/mods/<名前>/mod.json` の modId が名前と違えば、modId に直し、stderr に 1 行知らせます (`--dry-run` の答えには modId が出ます)。
+ゲームは modId でしか MOD を探さず、フォルダ名のまま送ると ModRep.cpp:347 の assert で落ちたためです (2026-11-27)。そのフォルダが無い名前や、
+mod.json が読めないものは、そのまま送ります。
+
 新しいゲームの町と産業の置き方は、本体の新しいゲームのページと同じく、本体の設定
 (`locations.towns.frequency`・`locations.towns.populationDensity`・`locations.industry.initialIndustryDensity`、
 1 始まりの段、初期設定 3) から決めます: `townFrequency`・`populationDensity`・`industryDensity` を本体の
