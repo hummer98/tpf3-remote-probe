@@ -241,7 +241,8 @@ Several tool processes may run at once (e.g. a long run plus status calls): a lo
 command file one after another, each waiting until the mod has picked its command up.
 
 Exit codes: 0 ok, 1 the game answered with an error, 2 no answer / tool error / a configuration file that cannot
-be read, 3 the game cannot answer where it is (menu, loading, main menu, closed: gameState in the output says which),
+be read, 3 the game cannot answer where it is (menu, loading, main menu, closed, crashed with its Fatal Error dialog open:
+the output's gameState says which; for a watcher, `state` or `state --crashed` is the steady form),
 4 refused, nothing sent: the running game is not this --owner's (see --owner above), road --ignore-errors / lights
 --off / a running-costs write / eval --write on a save that is not a test save, a command the configuration does not enable
 ("refused": "config"), or mod --read-only for a command its mod does not tag reads ("refused": "not-read-only").
@@ -253,8 +254,8 @@ under Steam's userdata), TF3_GAME_DIR = the game's install folder (for the langu
 TF3CTL_OTHER_BACKUPS = backups of profile.lua made by other tools (files or folders, separated by os.pathsep: ':', ';'
 on Windows; a folder counts while a file is in it): while one exists, --lang and the restore refuse, so the backups are
 put back in the reverse order they were made. TF3_ASSUME_RUNNING = any non-empty value: take the game as running
-without the process list (state is never closed / crashed, the main menu's hello is not checked against the
-process start; for tests, or where the process list cannot show the game). The owner check and the coop mark's
+without the process list (state is never closed / crashed, gameState stays running unless TF3_PROC names a fake
+/proc, the main menu's hello is not checked against the process start; for tests, or where the process list cannot show the game). The owner check and the coop mark's
 refusals still look for the game's process: when the list does not show it, they let every command through; so
 does the forced mark after road --ignore-errors (saving only to probe-force-* names).
 
@@ -917,6 +918,8 @@ def wait_pickup(folder, cid):
         if time.time() >= next_check:
             next_check = time.time() + 1
             st = game_state(folder)
+            if st.get("gameState") == "crashed":  # its dialog keeps the process: the mod will never take it
+                raise GameNotReady(f"the mod cannot take command {cid}: {st['text']}", st)
             # a closed game needs no settling; otherwise the next marker may not be on disk yet (e.g. "Game is
             # ready" still buffered), so trust a state only once its marker is a few seconds old
             age = st.get("sinceAge")
@@ -1551,6 +1554,8 @@ def wait_new_hello(folder, cid, after_stamp, timeout, why_slow=None):
         if time.time() >= next_check:
             next_check = time.time() + 5
             st = game_state(folder)
+            if st.get("gameState") == "crashed":  # the Fatal Error dialog keeps the process: no hello will come
+                raise GameNotReady(f"the game crashed during the load: {st['text']}", st)
             gone = gone + 1 if st["state"] in ("closed", "crashed") else 0
             if gone >= 2:
                 remove_launched()  # the launched game is gone
@@ -1691,14 +1696,7 @@ def process_start(pid):
     """Unix time a process started, from /proc (None if unknown)."""
     if on_windows():
         return windows_process_start(pid)
-    try:
-        with open("/proc/%d/stat" % pid) as f:
-            fields = f.read().rsplit(")", 1)[1].split()
-        with open("/proc/stat") as f:
-            btime = next(int(l.split()[1]) for l in f if l.startswith("btime "))
-        return btime + int(fields[19]) / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError, StopIteration):
-        return None
+    return (read_proc(pid) or {}).get("start")  # the same /proc (TF3_PROC in tests) as game_pids
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -7806,8 +7804,8 @@ def _test_module():
 
 
 def state_crashed():
-    """state --crashed: 0 when the game is crashed with its dialog open, 1 running or stopped, 2 when it cannot
-    be told (no /proc, no log, an error)."""
+    """state --crashed: 0 when the game is crashed with its dialog open, 1 running or stopped (also when the log
+    is missing or unreadable: no crash is known), 2 when it cannot be told (no /proc, no log path, an error)."""
     try:
         path = game_log_path()
         if not path:

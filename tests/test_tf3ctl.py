@@ -8637,6 +8637,7 @@ class CrashedDialogTest(unittest.TestCase):
     def tearDown(self):
         for k in ("TF3_PROC", "TF3_LOG", "TF3_REMOTE_DIR", "TF3_ASSUME_RUNNING"):
             os.environ.pop(k, None)
+        shutil.rmtree(self.d, ignore_errors=True)
 
     def add_proc(self, pid, ppid, threads, start, name=b"./TransportFever3"):
         d = os.path.join(self.proc, str(pid))
@@ -8712,6 +8713,44 @@ class CrashedDialogTest(unittest.TestCase):
         self.assertEqual(self.run_main(["state", "--crashed"])[:2], (0, ""))
         code, out, _ = self.run_main(["state"])
         self.assertEqual((code, json.loads(out)["gameState"]), (0, "crashed"))
+
+    def test_a_child_forked_after_the_line_does_not_hide_the_crash(self):
+        # only processes whose parent is not the game count as "this run's start": a child forked after the
+        # Ungraceful exit line (e.g. while the report uploads) must not make the line look like an earlier run's
+        crash_t = int(self.START) + 600
+        self.add_proc(500, 1, 40, self.START)
+        self.add_proc(777, 500, 1, crash_t + 6)
+        self.write_log(self.normal_log() + self.crash_lines(crash_t), age=120)
+        st = tf3ctl.game_state()
+        self.assertEqual((st["gameState"], st["crash"]["since"]), ("crashed", crash_t))
+
+    def test_a_command_to_a_crashed_game_fails_fast(self):
+        # wait_pickup looks at gameState too: a crashed game stays "in_game" in the log, which once meant the
+        # full pickup timeout and a wrong "the mod is not answering" error
+        crash_t = int(self.START) + 600
+        self.add_proc(500, 1, 40, self.START)
+        self.write_log(self.normal_log() + self.crash_lines(crash_t), age=120)
+        with unittest.mock.patch.object(tf3ctl, "NOT_READY_GRACE_SEC", 0):
+            t0 = time.time()
+            with self.assertRaises(tf3ctl.GameNotReady) as cm:
+                tf3ctl.wait_pickup(self.d, 1)
+        self.assertLess(time.time() - t0, 3)
+        self.assertIn("Fatal Error dialog", str(cm.exception))
+
+    def test_a_load_into_a_crash_ends_the_wait(self):
+        crash_t = int(self.START) + 600
+        self.add_proc(500, 1, 40, self.START)
+        self.write_log(self.normal_log() + self.crash_lines(crash_t), age=120)
+        real_time = time.time
+        clock = [real_time()]
+        def fake_time():  # jump past the 5 s first look
+            clock[0] += 3
+            return clock[0]
+        with unittest.mock.patch.object(tf3ctl.time, "time", fake_time), \
+                unittest.mock.patch.object(tf3ctl.time, "sleep", lambda s: None):
+            with self.assertRaises(tf3ctl.GameNotReady) as cm:
+                tf3ctl.wait_new_hello(self.d, 1, "stamp", 600)
+        self.assertIn("crashed during the load", str(cm.exception))
 
     def test_status_of_a_crashed_game_answers_at_once_without_a_command(self):
         crash_t = int(self.START) + 600

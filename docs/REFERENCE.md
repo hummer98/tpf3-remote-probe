@@ -81,7 +81,8 @@ The game log then shows `[remote_probe] ready`.
 
 All commands print one JSON object. Exit codes: 0 ok, 1 the game answered with an error, 2 no answer, a tool
 error, or a configuration file that cannot be read (see "Configuration file"), 3 the game cannot answer where it
-is (a menu, loading, the main menu without the probe, closed; the `gameState` field says which), 4 refused,
+is (a menu, loading, the main menu without the probe, closed, crashed with its Fatal Error dialog open; the
+`gameState` field says which), 4 refused,
 nothing sent: the running game is not this `--owner`'s (see
 "Only the owner who started the game changes it"), one of the commands that check for a test save
 (`road --ignore-errors`, `lights --off`, `running-costs` writes, `eval --write`) on another save, a command
@@ -233,9 +234,11 @@ seconds: the same for one crash however often it is read), `pids`, `evidence` (`
 says "crashed: Fatal Error dialog is open since HH:MM (close it to end the game)" while `state` keeps the log's word.
 A game frozen without that line (e.g. out of file descriptors) stays `running`. `status` answers a crashed game at
 once with exit 3 and sends nothing; when the probe answers, `gameState` is `running` (on other exit 3 answers
-`gameState` is still the object `state` prints, which has its own `gameState`). Without `/proc` (Windows) a crash is
+`gameState` is still the object `state` prints, which has its own `gameState`: a watcher reads `state` or
+`state --crashed`, whose shape does not change with where the game is). Other commands to a crashed game, and a
+load whose game crashes, end at once with exit 3 instead of waiting for the probe. Without `/proc` (Windows) a crash is
 not told: `running` with `"crashCheck": "unavailable"`. `state --crashed` prints nothing and only exits: 0 crashed,
-1 running or stopped, 2 cannot tell; it skips the configuration file and the session log. Nothing here closes the
+1 running or stopped (also when the log is missing), 2 cannot tell (no `/proc`, no log path, an error); it skips the configuration file and the session log. Nothing here closes the
 dialog or kills the game.
 
 `launch` runs `steam -applaunch 3493540 --script hummer_remote_probe::/startup.lua` and waits until the probe

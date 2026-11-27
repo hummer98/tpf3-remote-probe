@@ -105,7 +105,7 @@ tf3ctl.py quit
   1-based index into the setting's `values` in `mod.json`).
 - A changed mod file is picked up on the next load; a **new** file needs a restart of the game.
 - Exit codes: 0 ok, 1 the game answered with an error, 2 no answer / tool error / unreadable configuration file,
-  3 the game cannot answer where it is (menu, loading, closed: see `gameState`), 4 refused, nothing sent.
+  3 the game cannot answer where it is (menu, loading, closed, crashed: see `gameState`), 4 refused, nothing sent.
 
 ## Commands
 

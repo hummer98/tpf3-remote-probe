@@ -79,8 +79,8 @@ python3 tools/tf3ctl.py status
 ## 使い方
 
 どのコマンドも JSON のオブジェクトを 1 つ出力します。終了コード: 0 成功、1 ゲームがエラーを返した、2 応答なし・
-ツールのエラー・読めない設定ファイル (「設定ファイル」)、3 ゲームが今いる場所では答えられない (メニュー、ロード中、probe のないメインメニュー、終了。
-`gameState` が示す)、4 断った (何も送っていない): 動いているゲームはこの `--owner` のものではない (「ゲームを変えるのは起動した owner だけ」)、
+ツールのエラー・読めない設定ファイル (「設定ファイル」)、3 ゲームが今いる場所では答えられない (メニュー、ロード中、probe のないメインメニュー、終了、Fatal Error の
+ダイアログを開いたまま落ちている。`gameState` が示す)、4 断った (何も送っていない): 動いているゲームはこの `--owner` のものではない (「ゲームを変えるのは起動した owner だけ」)、
 試験用セーブかを確認する命令 (`road --ignore-errors`・`lights --off`・`running-costs` の書き込み・`eval --write`) を別のセーブに
 送ろうとした、設定ファイルで入れていない命令 (「設定ファイル」)、札が `reads` でない命令への `mod ... --read-only`
 (`"refused": "not-read-only"`)。
@@ -222,9 +222,10 @@ python3 tools/tf3ctl.py restore-profile               # --lang の控えから p
 HH:MM (close it to end the game)」になります (`state` はログの言葉のまま)。その行の無い固まり (fd の枯渇など) は
 `running` のままです。`status` は落ちたゲームには何も送らず、すぐ終了コード 3 で答えます。probe が答えたときの
 `gameState` は `running` です (ほかの終了コード 3 の答えでは、`gameState` はこれまでどおり `state` の出すオブジェクトで、
-その中に `gameState` があります)。`/proc` の無い機械 (Windows) では判定せず、`running` と `"crashCheck": "unavailable"`
-を返します。`state --crashed` は何も出さず終了コードだけを返します: 0 落ちている、1 動いている・止まっている、
-2 判定できない。設定ファイルとセッションの記録は読みません。ダイアログを閉じる・kill する操作はありません。
+その中に `gameState` があります。監視には、ゲームの場所で形の変わらない `state` か `state --crashed` を使います)。
+ほかの命令も、落ちたゲームには probe を待たずにすぐ終了コード 3 で終わります (ロードの途中で落ちたときも)。`/proc` の無い機械 (Windows) では判定せず、`running` と `"crashCheck": "unavailable"`
+を返します。`state --crashed` は何も出さず終了コードだけを返します: 0 落ちている、1 動いている・止まっている (ログが無いときも)、
+2 判定できない (`/proc` が無い・ログの場所が分からない・エラー)。設定ファイルとセッションの記録は読みません。ダイアログを閉じる・kill する操作はありません。
 
 `launch` は `steam -applaunch 3493540 --script hummer_remote_probe::/startup.lua` を実行し、probe がメインメニューで
 答えるまで待ってから、そこでセーブをロードするか新しいゲームを始めます。`restart` は先に終了し、終わらなければ既定で
