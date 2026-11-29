@@ -8380,8 +8380,8 @@ class ConfigDefaultsTest(unittest.TestCase):
         self.assertEqual(tf3ctl.CONFIG_INFO, {"path": os.path.join(self.home, "tf3ctl", "config.json"),
                                               "state": "none"})
         self.assertEqual(tf3ctl.CONFIG, {"ownerCheck": False, "coop": False, "testSavePrefixes": ["probe-"],
-                                         "testSaveDigitFirst": False, "pointer": False, "eval": False,
-                                         "officialModsByDefault": False,
+                                         "testSaveDigitFirst": False, "userSaves": [], "pointer": False,
+                                         "eval": False, "officialModsByDefault": False,
                                          "modhub": {"validateFolders": [], "publishFolders": [],
                                                     "publishedIds": {}}})
         self.assertIsNone(tf3ctl.config_broken_text())
@@ -8412,6 +8412,11 @@ class ConfigDefaultsTest(unittest.TestCase):
                           ('{"officialModsByDefault": 1}', "officialModsByDefault must be true or false"),
                           ('{"ownerCheck": 0}', "ownerCheck must be"), ('{"testSavePrefixes": "probe-"}', "list"),
                           ('{"testSavePrefixes": [""]}', "list"), ('{"testSavePrefixes": ["a/b"]}', "list"),
+                          ('{"userSaves": "aom-ops-x"}', "userSaves must be a list of names"),
+                          ('{"userSaves": [""]}', "userSaves must be a list of names"),
+                          ('{"userSaves": ["a/b"]}', "userSaves must be a list of names"),
+                          ('{"userSaves": [5]}', "userSaves must be a list of names"),
+                          ('{"userSaves": null}', "userSaves must be a list of names"),
                           ('{"modhub": {"publishFolders": ["x"], "folders": []}}', "unknown key modhub.folders"),
                           ('{"modhub": {"publishedIds": {"x": 5}}}', "mod.io ids"),
                           ('{"modhub": []}', "modhub must be an object"),
@@ -8525,7 +8530,7 @@ class ConfigDefaultsTest(unittest.TestCase):
         for name in ("pics-x", "3-probe", "6", "My Railway"):
             self.assertFalse(tf3ctl.is_test_save(name), name)
         self.assertEqual(tf3ctl.test_save_text(), "probe-*")
-        self.assertEqual(tf3ctl.test_save_rules(), {"prefixes": ["probe-"], "digitFirst": False})
+        self.assertEqual(tf3ctl.test_save_rules(), {"prefixes": ["probe-"], "digitFirst": False, "userSaves": []})
         ns = tf3ctl.make_parser().parse_args(["load", "3-probe", "--param", "hummer_remote_probe:gameScript=2"])
         with self.assertRaises(tf3ctl.ToolError) as cm:
             tf3ctl.load_args(ns)
@@ -8536,6 +8541,30 @@ class ConfigDefaultsTest(unittest.TestCase):
         self.assertTrue(tf3ctl.is_test_save("shot-1") and tf3ctl.is_test_save("3-probe"))
         self.assertFalse(tf3ctl.is_test_save("probe-x"))
         self.assertEqual(tf3ctl.test_save_text(), "shot-*, or one digit first")
+
+    def test_user_saves_are_never_test_saves(self):
+        # named whole, ASCII case ignored, .sav and blanks off, a path by its file name
+        self.write_config('{"testSavePrefixes": ["aom-ops-", "probe-"], "testSaveDigitFirst": true, '
+                          '"userSaves": ["aom-ops-hard-2-unlock", "3-mine.sav", "probe-Keep"]}')
+        tf3ctl.CONFIG, tf3ctl.CONFIG_INFO = tf3ctl.load_config()
+        self.assertEqual(tf3ctl.CONFIG["userSaves"], ["aom-ops-hard-2-unlock", "3-mine.sav", "probe-Keep"])
+        for name in ("aom-ops-hard-2-unlock", "AOM-OPS-HARD-2-UNLOCK", " aom-ops-hard-2-unlock.sav",
+                     "/s/aom-ops-hard-2-unlock.sav", "3-mine", "probe-keep", "PROBE-KEEP.sav"):
+            self.assertFalse(tf3ctl.is_test_save(name), name)
+            self.assertFalse(tf3ctl.is_test_save(name.strip(), path_ok=False), name)
+        for name in ("aom-ops-hard-2", "aom-ops-hard-2-unlock-2", "aom-ops-x", "3-probe", "probe-keep-2"):
+            self.assertTrue(tf3ctl.is_test_save(name), name)
+        self.assertEqual(tf3ctl.test_save_text(), "aom-ops-*, probe-*, or one digit first; not the userSaves names")
+        self.assertEqual(tf3ctl.test_save_rules()["userSaves"], ["aom-ops-hard-2-unlock", "3-mine.sav", "probe-Keep"])
+        # the config command shows the list; an empty list and no key are the same as before
+        code, res, _ = self.ctl("config")
+        self.assertEqual((code, res["config"]["userSaves"]), (0, ["aom-ops-hard-2-unlock", "3-mine.sav", "probe-Keep"]))
+        for text in ('{"testSavePrefixes": ["aom-ops-"], "userSaves": []}', '{"testSavePrefixes": ["aom-ops-"]}'):
+            self.write_config(text)
+            tf3ctl.CONFIG, tf3ctl.CONFIG_INFO = tf3ctl.load_config()
+            self.assertTrue(tf3ctl.is_test_save("aom-ops-hard-2-unlock"), text)
+            self.assertEqual(tf3ctl.test_save_text(), "aom-ops-*", text)
+            self.assertEqual(tf3ctl.test_save_rules(), {"prefixes": ["aom-ops-"], "digitFirst": False, "userSaves": []})
 
     def test_an_empty_or_short_prefix_list_is_warned_on_stderr_and_in_config(self):
         # the defaults: no warning anywhere
@@ -8589,7 +8618,8 @@ class ConfigDefaultsTest(unittest.TestCase):
         self.assertEqual(got[0], ("modhubStatus", {"_modhub": {"validateFolders": [], "publishFolders": [],
                                                                 "publishedIds": {}}}))
         self.assertEqual(got[1][1], {"node": 5, "_testSave": "probe-x",
-                                     "_testSaveRules": {"prefixes": ["probe-"], "digitFirst": False}})
+                                     "_testSaveRules": {"prefixes": ["probe-"], "digitFirst": False,
+                                                        "userSaves": []}})
         self.assertEqual(got[2][1], {}, "only send names them")
 
     def test_modhub_validate_and_publish_take_no_folder(self):
@@ -8673,7 +8703,8 @@ class FencesTest(_ForceBase):
             self.loaded(save)
             sent, res = self.answer("lightsOff", {"node": 5, "dryRun": True})
             self.assertEqual(sent["_testSave"], save)
-            self.assertEqual(sent["_testSaveRules"], {"prefixes": CONFIGURED["testSavePrefixes"], "digitFirst": True})
+            self.assertEqual(sent["_testSaveRules"], {"prefixes": CONFIGURED["testSavePrefixes"], "digitFirst": True,
+                                                      "userSaves": []})
         self.loaded("3-probe")
         sent, res = self.answer("road", self.ignore_errors())
         self.assertEqual(res["saveNote"], tf3ctl.SAVE_NOTE)
@@ -8715,6 +8746,48 @@ class FencesTest(_ForceBase):
         self.refused("save", {"name": self.PERSON}, "not a test save's name")
         self.assertGreater(tf3ctl.read_launched()[0]["coop"].get("changes", 0), 0)
 
+    # a person's save under a test prefix (2026-11-29: aom-ops-hard-2-unlock, played by the user under aom-ops-)
+    USER_SAVE = "team-hard-2-unlock"
+
+    def with_user_saves(self, names):
+        use_config(dict(CONFIGURED, userSaves=names))
+
+    def test_user_saves_refuse_the_test_save_commands_though_a_prefix_fits(self):
+        self.with_user_saves([self.USER_SAVE, "3-mine"])
+        for save in (self.USER_SAVE, "TEAM-Hard-2-Unlock", " team-hard-2-unlock.sav ", "/s/team-hard-2-unlock.sav",
+                     "3-mine"):
+            self.loaded(save)
+            self.refused("road", self.ignore_errors(), "not the userSaves names")
+            self.refused("lightsOff", {"node": 5}, "is not a test save's")
+            self.refused("runningCostsSet", {"model": "bus", "ops": [{"field": "runningCosts", "scale": 2}]},
+                         "is not a test save's")
+            self.refused("evalWrite", {"code": "1"}, "is not a test save's")
+        ns = tf3ctl.make_parser().parse_args(["load", self.USER_SAVE, "--param", "hummer_remote_probe:gameScript=2"])
+        with self.assertRaises(tf3ctl.ToolError) as cm:
+            tf3ctl.load_args(ns)
+        self.assertIn("not the userSaves names", str(cm.exception))
+        # the rest of the prefix, and names only near a listed one, are test saves as before
+        for save in ("team-x", "team-hard-2-unlock-2", "team-hard-2", "3-probe"):
+            self.loaded(save)
+            sent, _ = self.answer("lightsOff", {"node": 5, "dryRun": True})
+            self.assertEqual(sent["_testSave"], save)
+            self.assertEqual(sent["_testSaveRules"]["userSaves"], [self.USER_SAVE, "3-mine"], "the mod checks too")
+
+    def test_user_saves_are_not_written_in_coop_even_asked(self):
+        self.with_user_saves([self.USER_SAVE])
+        self.loaded("probe-flat-base")
+        self.coop()
+        for asked in (False, True):
+            tf3ctl.USER_ASKED = asked
+            for name in (self.USER_SAVE, "Team-Hard-2-Unlock"):
+                self.refused("save", {"name": name}, "not a test save's name")
+        tf3ctl.USER_ASKED = False
+        self.assertEqual(self.answer("save", {"name": "team-x"})[0]["name"], "team-x")
+        # with the person's listed save loaded, a save to a new test name needs --user-asked, as on any person's save
+        self.loaded(self.USER_SAVE)
+        self.refused("save", {"name": "probe-x"}, "add --user-asked")
+        self.refused("evalWrite", {"code": "1"}, "add --user-asked only when the user asked for it")
+
     def test_configured_owner_check_refuses_other_clients(self):
         for owner in ("bob", None):
             tf3ctl.OWNER = owner
@@ -8741,7 +8814,7 @@ class FencesTest(_ForceBase):
                 self.refused("lightsOff", {"node": 5}, "is not a test save's (probe-*)")
             self.loaded("probe-flat-base")
             self.assertEqual(self.answer("lightsOff", {"node": 5})[0]["_testSaveRules"],
-                             {"prefixes": ["probe-"], "digitFirst": False})
+                             {"prefixes": ["probe-"], "digitFirst": False, "userSaves": []})
             # a coop mark left on the running game still holds (none can be made without "coop": true)
             self.loaded(self.PERSON)
             self.coop()

@@ -1313,10 +1313,13 @@ M.unitWay = unitWay
 M.ROAD_LIMITS = { snap = 20, defaultSnap = 5, minLength = 1, maxLength = 2000 }
 -- the names of test saves, which tools may change freely; every other name is a person's own save. Which names count
 -- is tf3ctl's configuration (the mod cannot read it): tf3ctl sends its rules with the name, as _testSaveRules =
--- { prefixes = { "probe-", ... }, digitFirst = true / false } (digitFirst: one digit first, then no digit, "3-probe").
--- Without rules, or with rules that are not of that form, only TEST_SAVE_DEFAULT's names count. A path counts by its
--- file name
-M.TEST_SAVE_DEFAULT = { prefixes = { "probe-" }, digitFirst = false }
+-- { prefixes = { "probe-", ... }, digitFirst = true / false, userSaves = { "aom-ops-hard-2-unlock", ... } } (digitFirst:
+-- one digit first, then no digit, "3-probe"; userSaves: a person's saves that are never test saves, whatever their
+-- names start with, matched whole with ASCII case ignored). Without rules, or with prefixes that are not of that form,
+-- only TEST_SAVE_DEFAULT's names count. Rules without userSaves (an older tf3ctl's) have none; a userSaves that is not
+-- a list of names makes no name a test save (the names it meant to keep are not known). A path counts by its file name
+M.TEST_SAVE_DEFAULT = { prefixes = { "probe-" }, digitFirst = false, userSaves = {} }
+local TEST_SAVE_NONE = { prefixes = {}, digitFirst = false, userSaves = {} }
 function M.testSaveRules(rules)
 	if type(rules) ~= "table" or type(rules.prefixes) ~= "table" then return M.TEST_SAVE_DEFAULT end
 	local prefixes = {}
@@ -1324,7 +1327,32 @@ function M.testSaveRules(rules)
 		if type(p) ~= "string" or p == "" then return M.TEST_SAVE_DEFAULT end
 		prefixes[#prefixes + 1] = p
 	end
-	return { prefixes = prefixes, digitFirst = rules.digitFirst == true }
+	local userSaves = {}
+	if rules.userSaves ~= nil then
+		if type(rules.userSaves) ~= "table" then return TEST_SAVE_NONE end
+		for _, u in ipairs(rules.userSaves) do
+			if type(u) ~= "string" or u == "" then return TEST_SAVE_NONE end
+			userSaves[#userSaves + 1] = u
+		end
+	end
+	return { prefixes = prefixes, digitFirst = rules.digitFirst == true, userSaves = userSaves }
+end
+-- a save's name as userSaves compares it (tf3ctl's _save_key): blanks around and ".sav" off, ASCII letters lowered
+-- (by hand, as string.lower follows the C locale); case is ignored as a case-insensitive file system (Windows) writes
+-- a name in another case over the same file
+local function saveKey(name)
+	name = name:match("^%s*(.-)%s*$"):gsub("%.sav$", "")
+	name = name:match("^(.-)%s*$")
+	return (name:gsub("[A-Z]", function(c) return string.char(c:byte() + 32) end))
+end
+-- the rules as plain lists for the game script's requests (the game script checks again by them; userSaves too, or a
+-- person's save named like a test save would pass there)
+local function testSaveRulesCopy(rules)
+	rules = rules or M.TEST_SAVE_DEFAULT
+	local prefixes, userSaves = {}, {}
+	for i, x in ipairs(rules.prefixes) do prefixes[i] = x end
+	for i, x in ipairs(rules.userSaves or {}) do userSaves[i] = x end
+	return { prefixes = prefixes, digitFirst = rules.digitFirst == true, userSaves = userSaves }
 end
 -- the test-save-only commands' second fence (road ignoreErrors, lightsOff, runningCostsSet, evalWrite): a test save's
 -- name, or coop: the --owner whose coop is on the running game (tf3ctl's _coop, 2026-11-26: in coop these go to the
@@ -1347,6 +1375,11 @@ function M.isTestSaveName(name, rules)
 	name = name:match("([^/\\]*)$") or ""
 	name = name:gsub("%.sav$", "")
 	if name == "" then return false end
+	-- userSaves first: a person's save keeps its fences even when its name fits a prefix or the digit rule
+	local key = saveKey(name)
+	for _, u in ipairs(rules.userSaves or {}) do
+		if saveKey(u) == key then return false end
+	end
 	for _, p in ipairs(rules.prefixes) do
 		if name:sub(1, #p) == p then return true end
 	end
@@ -4727,11 +4760,8 @@ end
 function M.runningCostRequest(req, modelId, a)
 	local ops = {}
 	for _, op in ipairs(a.ops or {}) do ops[#ops + 1] = { field = op.field, set = op.set, scale = op.scale } end
-	local rules = a.testSaveRules or M.TEST_SAVE_DEFAULT
-	local prefixes = {}
-	for i, x in ipairs(rules.prefixes) do prefixes[i] = x end
 	return { req = req, model = modelId, ops = ops, testSave = a.testSave, coop = coopOwner(a.coop),
-		testSaveRules = { prefixes = prefixes, digitFirst = rules.digitFirst == true } }
+		testSaveRules = testSaveRulesCopy(a.testSaveRules) }
 end
 
 -- the game script checks the request again (a script event can be sent by hand: script-event): the same rules
@@ -5436,12 +5466,9 @@ end
 
 -- the game script's request (plain values only), and its check there (a script event can be sent by hand)
 function M.evalRequest(req, a, write)
-	local rules = a.testSaveRules or M.TEST_SAVE_DEFAULT
-	local prefixes = {}
-	for i, x in ipairs(rules.prefixes) do prefixes[i] = x end
 	return { req = req, code = a.code, depth = a.depth, maxChars = a.maxChars, write = write == true,
 		testSave = a.testSave, coop = coopOwner(a.coop), userAsked = a.userAsked == true or nil,
-		testSaveRules = { prefixes = prefixes, digitFirst = rules.digitFirst == true } }
+		testSaveRules = testSaveRulesCopy(a.testSaveRules) }
 end
 
 function M.evalRequestChecked(p, write)

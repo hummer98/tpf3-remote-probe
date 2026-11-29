@@ -187,8 +187,8 @@ mod's hello file and waits for the answer file. Answers carry one JSON string; t
 The configuration file ($TF3CTL_CONFIG, else $XDG_CONFIG_HOME/tf3ctl/config.json, else ~/.config/tf3ctl/config.json;
 tools/config.example.json shows every key and its default) turns on what only some setups want: ownerCheck (the
 owner check below), coop, testSavePrefixes / testSaveDigitFirst (which save names count as test saves: probe-* by
-default), modhub.validateFolders / publishFolders / publishedIds (modhub validate and publish: none by default),
-and pointer. Without the file all of them are off. A file that cannot be read (not JSON, an unknown key, a value of
+default), userSaves (a person's saves that never count, whatever their names start with: none by default),
+modhub.validateFolders / publishFolders / publishedIds (modhub validate and publish: none by default), and pointer. Without the file all of them are off. A file that cannot be read (not JSON, an unknown key, a value of
 the wrong kind, coop without ownerCheck, ...) stops every command: nothing is sent, the reason goes to stderr and as
 JSON ("refused": "config-broken"), exit 2. Only `tf3ctl.py config` still answers then (exit 2, "file": {"state":
 "broken", "error"}), to see what to fix. `tf3ctl.py config` shows what is in effect, and status carries "config":
@@ -197,8 +197,8 @@ JSON ("refused": "config-broken"), exit 2. Only `tf3ctl.py config` still answers
 The debug commands (stock set, steps, money, town develop / size / connect, company init, running-costs writes,
 lights --off, road --ignore-errors, eval --write) change the save's contents as no player can: their answers carry
 "saveNote" (saving keeps the change). They are meant for test saves, but only road --ignore-errors, lights --off,
-running-costs writes and eval --write check that a test save (testSavePrefixes) is loaded (or that this --owner's
-coop is on: then any save); the others go to any save.
+running-costs writes and eval --write check that a test save (testSavePrefixes, not userSaves) is loaded (or that
+this --owner's coop is on: then any save); the others go to any save.
 
 --owner (or TF3CTL_OWNER) names the client sending commands (a person or a script). It is shown (status:
 run.owner, lastAction) and used for a warning when another owner changed the game in the last 10 minutes. With
@@ -368,6 +368,9 @@ CONFIG_DEFAULTS = {
     "testSavePrefixes": ["probe-"],
     # ... or with one digit and then no digit ("3-probe")
     "testSaveDigitFirst": False,
+    # ... but never these: a person's own saves whose names happen to fit the rules above (aom-ops-hard-2-unlock
+    # under aom-ops-), named whole (ASCII case ignored)
+    "userSaves": [],
     # pointer: synthetic X11 pointer events into the game window
     "pointer": False,
     # eval: any Lua code sent into the running game (read only; --write on test saves only)
@@ -416,7 +419,7 @@ def config_values(raw):
             if not isinstance(v, bool):
                 raise ValueError("%s must be true or false" % key)
             out[key] = v
-        elif key == "testSavePrefixes":
+        elif key in ("testSavePrefixes", "userSaves"):
             out[key] = _config_names(v, key)
         elif key == "modhub":
             if not isinstance(v, dict):
@@ -517,16 +520,38 @@ def test_save_prefixes():
 
 
 def test_save_text():
-    """The test saves' names for a message: "probe-*", or "probe-*, x-*, or one digit first"."""
+    """The test saves' names for a message: "probe-*", or "probe-*, x-*, or one digit first" (and "; not the
+    userSaves names" when that list has any, so a refused save of a person's that fits a prefix is not a riddle)."""
     names = ", ".join(p + "*" for p in test_save_prefixes())
     if CONFIG["testSaveDigitFirst"]:
-        return names + ", or one digit first" if names else "one digit first"
-    return names or "none: testSavePrefixes is empty"
+        text = names + ", or one digit first" if names else "one digit first"
+    else:
+        text = names or "none: testSavePrefixes is empty"
+    return text + ("; not the userSaves names" if CONFIG["userSaves"] else "")
 
 
 def test_save_rules():
-    """The test saves' names for the mod, which checks a test save's name again by these."""
-    return {"prefixes": list(test_save_prefixes()), "digitFirst": bool(CONFIG["testSaveDigitFirst"])}
+    """The test saves' names for the mod, which checks a test save's name again by these (userSaves too: an older
+    mod ignores the key, and tf3ctl has refused those names before anything is sent)."""
+    return {"prefixes": list(test_save_prefixes()), "digitFirst": bool(CONFIG["testSaveDigitFirst"]),
+            "userSaves": list(CONFIG["userSaves"])}
+
+
+def _save_key(name):
+    """A save's name as userSaves compares it: blanks around and ".sav" off, ASCII letters lowered (the mod's Lua
+    lowers the same letters only). Case is ignored because a save named in another case is the same file on a
+    case-insensitive file system (Windows), and refusing a near name costs a test only a rename."""
+    name = name.strip()
+    if name.endswith(".sav"):
+        name = name[:-4].strip()
+    return re.sub(r"[A-Z]+", lambda m: m.group().lower(), name)
+
+
+def is_user_save(name):
+    """Whether a plain name (no path) is one of the configuration's userSaves: a person's save, whatever the
+    test-save rules say of its name."""
+    key = _save_key(name)
+    return any(_save_key(u) == key for u in CONFIG["userSaves"])
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1083,7 +1108,7 @@ def read_launched():
 # but nothing that takes the game away from them or writes their saves.
 
 # saves tf3ctl's clients may write and change freely: the configuration's testSavePrefixes, or (testSaveDigitFirst)
-# one digit and then no digit ("3-probe"). Every other name is a person's own save.
+# one digit and then no digit ("3-probe"), but never a name in userSaves. Every other name is a person's own save.
 TEST_SAVE_ONE_DIGIT = re.compile(r"[0-9](?![0-9])")
 COOP_MINUTES_MAX = 7 * 24 * 60  # a mark further ahead, NaN or Infinity is no mark (also for the guard outside)
 COOP_UNTIL_MAX_SEC = COOP_MINUTES_MAX * 60
@@ -1359,7 +1384,8 @@ class CoopMarkRefused(OwnerRefused):
 
 
 def is_test_save(name, path_ok=True):
-    """Whether name is a test save's (test_save_prefixes, or one digit first with testSaveDigitFirst). A loaded
+    """Whether name is a test save's (test_save_prefixes, or one digit first with testSaveDigitFirst; never one of
+    userSaves). A loaded
     save may be given as a path (its file name counts); a name to save to must be a plain name (path_ok=False)."""
     if not isinstance(name, str) or not name.strip():
         return False
@@ -1370,6 +1396,9 @@ def is_test_save(name, path_ok=True):
         name = re.split(r"[/\\]", name)[-1]
     if name.endswith(".sav"):
         name = name[:-4]
+    # userSaves first: a person's save keeps its fences even when its name fits a prefix or the digit rule
+    if is_user_save(name):
+        return False
     return name.startswith(test_save_prefixes()) or bool(CONFIG["testSaveDigitFirst"]
                                                          and TEST_SAVE_ONE_DIGIT.match(name))
 
@@ -7468,7 +7497,7 @@ def make_parser():
     rd.add_argument("--ignore-errors", action="store_true", help="changes the save's contents (saving keeps it); for test saves only: skips the engine's checks "
                     "(the build sent with the engine's ignoreErrors on: built past its non-critical errors; its API "
                     "says a critical one still refuses it). Refused unless the loaded save is a test save's (the "
-                    "configuration's testSavePrefixes, probe-* by default; a new game has no name: save it as "
+                    "configuration's testSavePrefixes, probe-* by default, and not in its userSaves; a new game has no name: save it as "
                     "probe-... and load that), unless this owner's coop is on (any save then). The probe's own checks (junction set-ups) still "
                     "refuse. The answer: ignoredErrors, and unforced (the errors a build without it would be refused "
                     "for). With --dry-run: the engine is asked, nothing is built")

@@ -2173,7 +2173,7 @@ tf3ctl.py --owner bob coop end
   effect there; it counts only for `save` and `eval --write` with a person's save loaded. What a mod's command (or
   an `event`) does is up to that mod: tf3ctl's refusals below cover tf3ctl's own commands, not a mod command that saves.
 - `save` only to a test save's name (`testSavePrefixes`, and with `testSaveDigitFirst` one digit first,
-  `3-probe`); never another name, not even with `--user-asked`. With a person's save loaded (a name not of that
+  `3-probe`; never a name in `userSaves`); never another name, not even with `--user-asked`. With a person's save loaded (a name not of that
   kind, a new game, or unknown), a save to a new test name needs `--user-asked` too.
 - Refused, the user's to do: `quit` (also `--kill`, and the quit of `restart`), `load`, `newgame`; and
   `modhub validate` / `publish` (main menu only, and not the shared game's business). Exit 4, `"refused": "coop"`,
@@ -2238,6 +2238,7 @@ and `status` carries `"config": {"path", "state"}` (`"file"`, or `"none"`: no fi
 | `coop` | `false` | `coop start` / `end` and `launch --coop`; off, they are refused (exit 4, `"refused": "config"`). Needs `ownerCheck` true: `coop` without it makes the file unreadable |
 | `testSavePrefixes` | `["probe-"]` | the save names that count as test saves: the checks of `road --ignore-errors`, `lights --off`, `running-costs` writes and `eval --write`, where `save` may write during coop, which loads may take `--param hummer_remote_probe:gameScript=2`, and which coop commands count as changes to a person's game |
 | `testSaveDigitFirst` | `false` | a name with one digit first (`3-probe`) is a test save too |
+| `userSaves` | `[]` | a person's own saves, named whole (ASCII case ignored, `.sav` optional), that never count as test saves, even when a `testSavePrefixes` entry or the digit rule fits their names (`["aom-ops-hard-2-unlock"]` under `aom-ops-`): every check above takes them as a person's save. tf3ctl sends the list to the mod with the rules, and the mod checks it too (an older tf3ctl sends none: the mod then has none) |
 | `pointer` | `false` | the `pointer` command |
 | `eval` | `false` | the `eval` command (Lua code sent into the running game; see "Running Lua in the game") |
 | `officialModsByDefault` | `false` | a new game (`newgame`, `launch` / `restart --new`) starts with the official mods installed (`ug_*`) too; `--remove` takes one out |

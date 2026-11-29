@@ -13,6 +13,9 @@
   "_testSaveDigitFirst": "true: a name starting with one digit and then no digit (3-probe) is a test save too.",
   "testSaveDigitFirst": false,
 
+  "_userSaves": "A person's own saves, named whole (ASCII case ignored, .sav optional), that are never test saves even when their names start with a testSavePrefixes entry or a digit: the checks above refuse them, and save during coop never writes them.",
+  "userSaves": [],
+
   "_pointer": "true: the pointer command (synthetic X11 pointer movement into the game window; no click, no key).",
   "pointer": false,
 
