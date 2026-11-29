@@ -218,7 +218,8 @@ stays). With the configuration file, $XDG_STATE_HOME/tf3ctl/sessions.jsonl (~/.l
 game's use, one JSON object a line: "start" (launch / restart), "switch" (load / newgame), "end" (how: quit,
 restart, or gone with "seenGone": true when any later tf3ctl call found the process ended outside it). While a
 launch with an owner waits for the main menu, launching.json beside launched.json says so (also with the
-configuration file only; status: launching; stale after the launch's timeout plus 60 s).
+configuration file only; status: launching; stale after the launch's timeout plus 60 s). A launch whose tf3ctl
+was killed before the menu: the next call writes launched.json from that mark (its owner and purpose, "adopted").
 
 With "coop": true, coop start --reason "..." [--minutes 60] (or launch --coop --reason "...") shares the running game between the user
 and this --owner: the game this owner started, or one a person started from Steam (never another owner's). The
@@ -742,11 +743,15 @@ def current_stamp(folder):
 
 
 def write_command(folder, cid, cmd, args):
-    path = os.path.join(folder, PREFIX + "cmd_" + current_stamp(folder) + ".lua")
+    """Writes the command for the probe of the newest hello; returns that stamp (wait_pickup follows it from
+    there: a hello newer than the one read here must not look like the command's own)."""
+    stamp = current_stamp(folder)
+    path = os.path.join(folder, PREFIX + "cmd_" + stamp + ".lua")
     tmp = os.path.join(folder, PREFIX + "cmd.%d.tmp" % os.getpid())
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(command_text(cid, cmd, args))
     replace_file(tmp, path)  # atomic: the game never reads half a command
+    return stamp
 
 
 def answer_files(folder, cid):
@@ -906,15 +911,71 @@ NOT_READY_GRACE_SEC = 3  # the game's log says it cannot answer: give it this lo
 LOG_SETTLE_SEC = 5  # a state this fresh may just be a line the game has not flushed yet: do not trust it
 
 
-def wait_pickup(folder, cid):
+FOLLOW_STAMP_SEC = 0.25
+
+
+def follow_stamp(folder, cid, stamp):
+    """A command written while the game was still starting went to the newest hello then, the last run's: its probe
+    is gone, and the one that greets next reads only its own cmd_<stamp> (2026-11-29: info sent 2 s before "ready in
+    the main menu" was never picked up). When a newer hello is there and the command is still unanswered in the old
+    file, it moves there (the old file gets id 0, as send's withdrawal writes). The stamp the command is in now; the
+    old one while there is nothing to move. Only when the old hello is older than the running game's process (as
+    menu_probe tells a menu hello of an earlier run): that probe is surely gone, and a command checked against one
+    save never moves to the next save's probe within the same game (a load). The probe skips an id it took
+    already, so a move does not run a command twice."""
+    try:
+        now = current_stamp(folder)
+    except ToolError:
+        return stamp
+    if stamp is None or now == stamp:
+        return now
+    old = os.path.join(folder, PREFIX + "cmd_" + stamp + ".lua")
+    try:
+        with open(old, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return now
+    if answer_files(folder, cid):
+        return stamp  # taken just now
+    if not text.startswith("function data()\nreturn { id = %d, " % cid):
+        return now  # withdrawn, or another command: nothing of ours there
+    if not os.environ.get("TF3_ASSUME_RUNNING"):
+        starts = [t for t in (process_start(p) for p in game_pids()) if t]
+        hello = mtime(os.path.join(folder, PREFIX + "hello_" + stamp + ".lua"))
+        if not starts or (hello is not None and hello >= max(starts) - 2):
+            return stamp  # that probe may be this game's (a load): left to it, or to the pickup timeout
+    new = os.path.join(folder, PREFIX + "cmd_" + now + ".lua")
+    tmp = os.path.join(folder, PREFIX + "cmd.%d.tmp" % os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        replace_file(tmp, new)  # atomic, as write_command
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(command_text(0, "none", {}))
+        replace_file(tmp, old)
+    except OSError as e:
+        print("warning: could not move command %d to the probe of stamp %s: %s" % (cid, now, e), file=sys.stderr)
+        _remove_quietly(tmp)
+        return stamp  # tried again at the next look
+    return now
+
+
+def wait_pickup(folder, cid, stamp=None):
     """Until the mod has taken the command: its receipt, or any answer, is on disk. When the game is in a
-    menu, loading or closed, says so after a few seconds instead of waiting the full timeout."""
+    menu, loading or closed, says so after a few seconds instead of waiting the full timeout. A probe that greets
+    meanwhile (a game still starting) gets the command (follow_stamp from the stamp write_command used; None: the
+    newest now)."""
     start = time.time()
     deadline = start + PICKUP_TIMEOUT_SEC
     next_check = start + NOT_READY_GRACE_SEC
+    stamp = follow_stamp(folder, cid, stamp)
+    next_follow = start + FOLLOW_STAMP_SEC
     while time.time() < deadline:
         if answer_files(folder, cid):
             return
+        if time.time() >= next_follow:
+            next_follow = time.time() + FOLLOW_STAMP_SEC
+            stamp = follow_stamp(folder, cid, stamp)
         if time.time() >= next_check:
             next_check = time.time() + 1
             st = game_state(folder)
@@ -1445,6 +1506,11 @@ def check_game_owner(cmd, args=None):
     if not pids:
         return None
     rec, why = read_launched()
+    if rec is None or rec["pid"] not in pids:
+        # a launch stopped before it wrote the record: its mark names the owner (main does this too; here for the
+        # commands a test step or another caller sends without main)
+        if adopt_launching(pids) is not None:
+            rec, why = read_launched()
     coop = active_coop(rec, pids) if rec else None
     if coop is not None and OWNER and OWNER in coop_with(coop):
         return coop_check(cmd, args, coop)
@@ -1520,10 +1586,10 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
             except (OSError, ValueError, TypeError):
                 pass  # advisory only: never stop a command over it
         cid = new_id()
-        write_command(folder, cid, cmd, args)
+        stamp = write_command(folder, cid, cmd, args)
         # one command file: the next tool may only overwrite it once the mod has read this command
         try:
-            wait_pickup(folder, cid)
+            wait_pickup(folder, cid, stamp)
             if cmd in CHANGES_GAME:
                 note_activity(folder, OWNER, cmd)  # only commands the mod really took
             if other and other.get("count"):
@@ -2336,8 +2402,11 @@ def write_launching(cmd, now=None, timeout=LAUNCH_TIMEOUT_SEC):
     folder = os.path.dirname(path)
     at = int(time.time() if now is None else now)
     mark = os.urandom(8).hex()
+    # toolPid: whether this launch is still waiting can be told later (adopt_launching), so that a launch stopped
+    # midway is told from one still under way
     record = {"v": 1, "owner": OWNER, "purpose": PURPOSE or "", "cmd": cmd, "at": at,
-              "deadline": at + int(launching_wait(timeout) + 0.999) + LAUNCHING_GRACE_SEC, "id": mark}
+              "deadline": at + int(launching_wait(timeout) + 0.999) + LAUNCHING_GRACE_SEC, "id": mark,
+              "toolPid": os.getpid()}
     tmp = None
     try:
         with launching_lock():
@@ -2400,6 +2469,69 @@ def read_launching(now=None):
     elif deadline > at + LAUNCHING_MAX_SEC + LAUNCHING_GRACE_SEC:
         return None  # not one tf3ctl wrote
     return rec if now <= deadline else None
+
+
+def _launching_tool_alive(rec):
+    """Whether the tf3ctl that wrote the launching mark still runs: its toolPid is a process started no later than
+    the mark (a later one only got the same pid). A mark without toolPid (an older tf3ctl) counts as not running."""
+    tool = rec.get("toolPid")
+    if isinstance(tool, bool) or not isinstance(tool, int) or tool <= 0:
+        return False
+    if tool == os.getpid():
+        return True
+    started = process_start(tool)
+    return started is not None and started <= rec["at"] + 1
+
+
+def adopt_launching(pids=None, now=None):
+    """A launch stopped midway (its tf3ctl killed while it waited for the main menu, 2026-11-29: the call was
+    interrupted from its caller) leaves the launching mark and a game in the menu, but no launch record: its owner
+    could then not even quit it. While the mark still counts (read_launching: not past its deadline), and its tf3ctl
+    is gone, the one game process started between the mark's "at" and its deadline is the one that launch started:
+    the launch record is written for the mark's owner and purpose (with "adopted": true), the session log gets its
+    start, and the mark goes. Nothing when a record of a running game is there, or the process cannot be told
+    (none or several in that time, unknown start times). Returns the record written, else None. Never raises: it
+    runs before every command."""
+    try:
+        if not sessions_enabled():
+            return None  # nothing writes a mark without the configuration file
+        now = time.time() if now is None else now
+        mark = read_launching(now=now)
+        if mark is None or not isinstance(mark.get("owner"), str) or not mark["owner"]:
+            return None
+        if _launching_tool_alive(mark):
+            return None  # still waiting: it writes the record itself
+        pids = game_pids() if pids is None else pids
+        if not pids:
+            return None
+        deadline = mark.get("deadline")
+        if isinstance(deadline, bool) or not isinstance(deadline, (int, float)):
+            deadline = mark["at"] + LAUNCHING_STALE_SEC
+        # a second off: the mark's "at" is cut to a whole second, the process start is read in clock ticks
+        mine = [p for p in pids if (lambda t: t is not None and mark["at"] - 1 <= t <= deadline + 1)(process_start(p))]
+        if len(mine) != 1:
+            return None
+        pid = mine[0]
+        with launched_lock():
+            rec, _ = read_launched()
+            if rec is not None and rec["pid"] in pids:
+                return None  # the running game has its record (the launch wrote it, or another call adopted)
+            again = read_launching(now=now)
+            if again is None or again.get("id") != mark.get("id"):
+                return None  # removed or replaced meanwhile
+            record = {"v": 1, "owner": mark["owner"], "pid": int(pid), "started_at": int(mark["at"]),
+                      "cmd": "launch",  # as write_launched writes it for a restart too
+                      "purpose": mark.get("purpose") if isinstance(mark.get("purpose"), str) else "",
+                      "adopted": True}
+            _write_record(record)
+        remove_launching(mark.get("id"))
+        _sessions_start_once(pid, record["cmd"], record["owner"], record["purpose"], mark["at"])
+        print("note: the launch by %s (pid %d) stopped before it wrote its launch record; written now from its "
+              "launching mark" % (record["owner"], pid), file=sys.stderr)
+        return record
+    except Exception as e:  # the record is a help for the owner: it must never stop a command
+        print("warning: could not adopt the launching mark %s: %s" % (launching_path(), e), file=sys.stderr)
+        return None
 
 
 def launching_note():
@@ -2509,6 +2641,26 @@ def sessions_start(pid, cmd, save=None, at=None):
             rec = session_event("start", pid, OWNER, PURPOSE, at, cmd=cmd, save=save)
             _append_sessions([rec])
             opened[str(int(pid))] = {"owner": OWNER or "", "purpose": PURPOSE or "", "at": int(at)}
+            _write_sessions_open(opened)
+            return rec
+    except OSError as e:
+        _sessions_warn(e)
+        return None
+
+
+def _sessions_start_once(pid, cmd, owner, purpose, at):
+    """adopt_launching: the "start" of a launch that stopped before writing it, unless pid is open already (a launch
+    stopped by Ctrl-C writes it on its way out)."""
+    if not sessions_enabled():
+        return None
+    try:
+        with sessions_lock():
+            opened = _read_sessions_open()
+            if str(int(pid)) in opened:
+                return None
+            rec = session_event("start", pid, owner, purpose, at, cmd=cmd, save=None, adopted=True)
+            _append_sessions([rec])
+            opened[str(int(pid))] = {"owner": owner or "", "purpose": purpose or "", "at": int(at)}
             _write_sessions_open(opened)
             return rec
     except OSError as e:
@@ -7893,6 +8045,7 @@ def main(argv=None):
     for line in test_save_warnings():
         print(line, file=sys.stderr)
     sessions_check_gone()  # a game that ended outside tf3ctl: its end in the session log, once
+    adopt_launching()  # a launch stopped midway: its game gets the launch record it would have written
     if ns.cmd == "test":  # each step runs through main itself, with its checks
         try:
             return _test_module().cmd_test(ns, main, make_parser, game_log_path, show)

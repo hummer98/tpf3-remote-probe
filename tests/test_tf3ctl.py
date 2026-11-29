@@ -4880,6 +4880,117 @@ class SessionLogTest(unittest.TestCase):
         tf3ctl.cmd_start(self.start_ns(launch_timeout=900), restart=False)
         self.assertEqual(seen[0]["deadline"] - seen[0]["at"], 900 + tf3ctl.LAUNCHING_GRACE_SEC)
 
+    # a launch stopped midway (2026-11-29: its Bash call was cancelled while it waited for the main menu): the
+    # launching mark is left, launched.json never came, and even its owner's quit was refused
+
+    GAME = 3586159
+
+    def stopped_launch(self, owner="alice", purpose="measure", ago=20, started_after=5, tool=999999, **kw):
+        """A mark as that launch left it (its tf3ctl gone: toolPid a later process) and its game in the menu."""
+        tf3ctl.OWNER, tf3ctl.PURPOSE = owner, purpose
+        at = int(time.time()) - ago
+        tf3ctl.write_launching("launch", now=at, **kw)
+        rec = json.loads(read(self.launching))
+        if tool is None:
+            del rec["toolPid"]
+        else:
+            rec["toolPid"] = tool
+        write(self.launching, json.dumps(rec))
+        self.pids[:] = [self.GAME]
+        starts = {self.GAME: at + started_after, tool: time.time()}
+        tf3ctl.process_start = lambda pid: starts.get(pid)
+        return at
+
+    def test_the_owner_of_a_launch_stopped_midway_can_quit_its_game(self):
+        at = self.stopped_launch()
+        tf3ctl.OWNER, tf3ctl.PURPOSE = "alice", None
+        _, err = self.quiet(tf3ctl.check_game_owner, "quit", {})  # refused before: "no launch record"
+        self.assertIn("stopped before it wrote its launch record", err)
+        rec = json.loads(read(self.launched))
+        self.assertEqual((rec["owner"], rec["pid"], rec["purpose"], rec["cmd"], rec["started_at"], rec["adopted"]),
+                         ("alice", self.GAME, "measure", "launch", at, True))
+        self.assertFalse(os.path.exists(self.launching), "the mark goes once the record is there")
+        self.assertEqual([(l["event"], l["pid"], l["owner"], l["purpose"], l.get("adopted")) for l in self.lines()],
+                         [("start", self.GAME, "alice", "measure", True)])
+        self.assertIn(str(self.GAME), tf3ctl._read_sessions_open())
+        # once there, nothing more: no second start line
+        self.assertIsNone(tf3ctl.adopt_launching())
+        self.quiet(tf3ctl.check_game_owner, "speed", {"speed": 1})
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_main_adopts_before_the_command(self):
+        self.stopped_launch()
+        tf3ctl.OWNER, tf3ctl.PURPOSE = None, None
+        with unittest.mock.patch.object(tf3ctl, "send", lambda *a, **kw: {"ok": True, "state": {}}):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.quiet(tf3ctl.main, ["--owner", "alice", "status"])
+        self.assertEqual(json.loads(read(self.launched))["owner"], "alice")
+
+    def test_a_mark_without_tool_pid_counts_as_its_tf3ctl_gone(self):
+        self.stopped_launch(tool=None)  # written by a tf3ctl before toolPid
+        self.quiet(tf3ctl.check_game_owner, "quit", {})
+        self.assertEqual(json.loads(read(self.launched))["owner"], "alice")
+
+    def test_another_owner_is_still_refused_after_the_adoption(self):
+        self.stopped_launch(owner="bob")
+        tf3ctl.OWNER = "alice"
+        with self.assertRaises(tf3ctl.OwnerRefused) as cm:
+            self.quiet(tf3ctl.check_game_owner, "quit", {})
+        self.assertIn("started by bob, not by alice", str(cm.exception))
+        self.assertEqual(json.loads(read(self.launched))["owner"], "bob", "the record says whose launch it was")
+
+    def test_a_stale_mark_gives_no_record(self):
+        self.stopped_launch(ago=10 + tf3ctl.LAUNCHING_GRACE_SEC + 5, timeout=10)  # past its deadline
+        tf3ctl.OWNER = "alice"
+        with self.assertRaises(tf3ctl.OwnerRefused) as cm:
+            self.quiet(tf3ctl.check_game_owner, "quit", {})
+        self.assertIn("not started by tf3ctl", str(cm.exception))
+        self.assertFalse(os.path.exists(self.launched))
+
+    def test_no_record_when_the_game_cannot_be_told_to_be_that_launchs(self):
+        for name, change in (
+                ("started before the mark (from Steam)", lambda: self.stopped_launch(started_after=-30)),
+                ("started after the deadline", lambda: self.stopped_launch(timeout=10, ago=0, started_after=200)),
+                ("start time unknown", lambda: (self.stopped_launch(), setattr(
+                    tf3ctl, "process_start", lambda pid: None))),
+                ("its tf3ctl still waits", lambda: self.stopped_launch(tool=os.getpid())),
+                ("two games in the time", lambda: (self.stopped_launch(), self.pids.append(self.GAME + 1),
+                                                   setattr(tf3ctl, "process_start", lambda pid: time.time() - 10))),
+        ):
+            change()
+            tf3ctl.OWNER = "alice"
+            with self.assertRaises(tf3ctl.OwnerRefused, msg=name):
+                self.quiet(tf3ctl.check_game_owner, "quit", {})
+            self.assertFalse(os.path.exists(self.launched), name)
+            self.assertTrue(os.path.exists(self.launching), name + ": the mark stays")
+            self.assertEqual(self.lines(), [], name)
+
+    def test_a_tf3ctl_that_still_runs_is_told_by_its_start_time(self):
+        rec = {"at": 1000, "toolPid": 77}
+        with unittest.mock.patch.object(tf3ctl, "process_start", lambda pid: 990):
+            self.assertTrue(tf3ctl._launching_tool_alive(rec))
+        with unittest.mock.patch.object(tf3ctl, "process_start", lambda pid: 1500):
+            self.assertFalse(tf3ctl._launching_tool_alive(rec), "a later process with the same pid")
+        with unittest.mock.patch.object(tf3ctl, "process_start", lambda pid: None):
+            self.assertFalse(tf3ctl._launching_tool_alive(rec), "no such process")
+        for bad in (None, True, "77", 0, -1):
+            self.assertFalse(tf3ctl._launching_tool_alive({"at": 1000, "toolPid": bad}), bad)
+        self.assertTrue(tf3ctl._launching_tool_alive({"at": 1000, "toolPid": os.getpid()}))
+
+    def test_a_record_of_the_running_game_is_kept(self):
+        self.stopped_launch()
+        tf3ctl.OWNER, tf3ctl.PURPOSE = "carol", ""
+        self.quiet(tf3ctl.write_launched, self.GAME)
+        self.assertIsNone(tf3ctl.adopt_launching())
+        self.assertEqual(json.loads(read(self.launched))["owner"], "carol")
+        self.assertTrue(os.path.exists(self.launching))
+
+    def test_without_the_configuration_file_nothing_is_adopted(self):
+        self.stopped_launch()
+        with unittest.mock.patch.object(tf3ctl, "sessions_enabled", lambda: False):
+            self.assertIsNone(tf3ctl.adopt_launching())
+        self.assertFalse(os.path.exists(self.launched))
+
     def test_a_launch_removes_only_its_own_launching_mark(self):
         tf3ctl.OWNER = "alice"
 
@@ -6295,7 +6406,7 @@ class OwnerCheckTest(unittest.TestCase):
         with unittest.mock.patch.object(tf3ctl, "write_command", fake_write), \
                 unittest.mock.patch.object(tf3ctl, "cleanup", lambda f: None), \
                 unittest.mock.patch.object(tf3ctl, "note_activity", lambda *a: None), \
-                unittest.mock.patch.object(tf3ctl, "wait_pickup", lambda f, c: None), \
+                unittest.mock.patch.object(tf3ctl, "wait_pickup", lambda f, c, s=None: None), \
                 unittest.mock.patch.object(tf3ctl, "wait_answer", lambda *a: {"ok": True}), \
                 contextlib.redirect_stderr(io.StringIO()):
             res = tf3ctl.send("save", {"name": "x"}, folder=self.x)
@@ -6498,7 +6609,7 @@ class CoopTest(unittest.TestCase):
         with unittest.mock.patch.object(tf3ctl, "write_command", lambda *a: None), \
                 unittest.mock.patch.object(tf3ctl, "cleanup", lambda f: None), \
                 unittest.mock.patch.object(tf3ctl, "note_activity", lambda *a: None), \
-                unittest.mock.patch.object(tf3ctl, "wait_pickup", lambda f, c: None), \
+                unittest.mock.patch.object(tf3ctl, "wait_pickup", lambda f, c, s=None: None), \
                 unittest.mock.patch.object(tf3ctl, "wait_answer", lambda *a: {"ok": True}), \
                 contextlib.redirect_stderr(io.StringIO()):
             return tf3ctl.send(cmd, args, folder=self.x)
@@ -7154,7 +7265,7 @@ class _ForceBase(unittest.TestCase):
         with unittest.mock.patch.object(tf3ctl, "write_command", lambda f, cid, c, a: got.append((c, a))), \
                 unittest.mock.patch.object(tf3ctl, "cleanup", lambda f: None), \
                 unittest.mock.patch.object(tf3ctl, "note_activity", lambda *a: None), \
-                unittest.mock.patch.object(tf3ctl, "wait_pickup", lambda f, c: None), \
+                unittest.mock.patch.object(tf3ctl, "wait_pickup", lambda f, c, s=None: None), \
                 unittest.mock.patch.object(tf3ctl, "wait_answer", lambda *a: {"ok": True}), \
                 contextlib.redirect_stderr(io.StringIO()):
             tf3ctl.send(cmd, args, folder=self.x)
@@ -8369,7 +8480,7 @@ class FencesTest(_ForceBase):
         with unittest.mock.patch.object(tf3ctl, "write_command", lambda f, cid, c, a: got.append((c, a))), \
                 unittest.mock.patch.object(tf3ctl, "cleanup", lambda f: None), \
                 unittest.mock.patch.object(tf3ctl, "note_activity", lambda *a: None), \
-                unittest.mock.patch.object(tf3ctl, "wait_pickup", lambda f, c: None), \
+                unittest.mock.patch.object(tf3ctl, "wait_pickup", lambda f, c, s=None: None), \
                 unittest.mock.patch.object(tf3ctl, "wait_answer", lambda *a: {"ok": True}), \
                 contextlib.redirect_stderr(io.StringIO()):
             res = tf3ctl.send(cmd, args, folder=self.x)
@@ -8699,6 +8810,109 @@ class CalendarSpeedArgsTest(unittest.TestCase):
         self.assertIn("M.CALENDAR_FACTORS = { 0, 0.25, 0.5, 1, 2, 4 }", lua)
         self.assertIn("M.CALENDAR_MIN_MS, M.CALENDAR_MAX_MS = %d, %d" % (tf3ctl.CALENDAR_MIN_MS, tf3ctl.CALENDAR_MAX_MS),
                       lua)
+
+
+class FollowStampTest(unittest.TestCase):
+    """A command written while the game was still starting (2026-11-29: info, 2 s before "ready in the main menu")
+    went to the last run's cmd file; the probe that greets next reads only its own: wait_pickup moves it there."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.hello("1_1", time.time() - 600)  # the last run's probe
+        # the game running now started after that hello (a fresh launch)
+        patches = [unittest.mock.patch.object(tf3ctl, "game_pids", lambda: [4242]),
+                   unittest.mock.patch.object(tf3ctl, "process_start", lambda pid: time.time() - 60)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def path(self, kind, stamp):
+        return os.path.join(self.d, tf3ctl.PREFIX + kind + "_" + stamp + ".lua")
+
+    def hello(self, stamp, t):
+        write(self.path("hello", stamp), 'function data() return { json = "{}" } end')
+        os.utime(self.path("hello", stamp), (t, t))
+
+    def test_the_command_moves_to_the_probe_that_greets_meanwhile(self):
+        tf3ctl.write_command(self.d, 41, "info", {"name": "x"})
+        sent = read(self.path("cmd", "1_1"))
+        self.assertEqual(tf3ctl.follow_stamp(self.d, 41, None), "1_1")
+        self.assertEqual(tf3ctl.follow_stamp(self.d, 41, "1_1"), "1_1", "no newer hello: stays")
+        self.hello("2_2", time.time())
+        write(self.path("cmd", "2_2"), "function data() return { id = 0 } end")  # the probe's own, id 0
+        self.assertEqual(tf3ctl.follow_stamp(self.d, 41, "1_1"), "2_2")
+        self.assertEqual(read(self.path("cmd", "2_2")), sent)
+        self.assertEqual(read(self.path("cmd", "1_1")), tf3ctl.command_text(0, "none", {}), "withdrawn there")
+        self.assertEqual(tf3ctl.follow_stamp(self.d, 41, "2_2"), "2_2")
+        self.assertEqual([n for n in os.listdir(self.d) if n.endswith(".tmp")], [])
+
+    def test_nothing_moves_that_is_not_this_command_or_is_answered(self):
+        tf3ctl.write_command(self.d, 41, "info", {})
+        self.hello("2_2", time.time())
+        write(self.path("res", "41_ack"), "function data() return { id = 41 } end")
+        self.assertEqual(tf3ctl.follow_stamp(self.d, 41, "1_1"), "1_1", "taken by the old probe")
+        self.assertFalse(os.path.exists(self.path("cmd", "2_2")))
+        os.remove(self.path("res", "41_ack"))
+        self.assertEqual(tf3ctl.follow_stamp(self.d, 42, "1_1"), "2_2", "another id: not ours")
+        self.assertFalse(os.path.exists(self.path("cmd", "2_2")))
+        self.assertEqual(tf3ctl.follow_stamp(self.d, 41, "9_9"), "2_2", "no such file: nothing to move")
+        self.assertFalse(os.path.exists(self.path("cmd", "2_2")))
+
+    def test_a_load_in_the_same_game_keeps_the_command_where_it_was_sent(self):
+        # the old hello is this game's own (a save loaded since): the command checked against that save stays
+        self.hello("1_1", time.time() - 30)
+        tf3ctl.write_command(self.d, 41, "info", {})
+        sent = read(self.path("cmd", "1_1"))
+        self.hello("2_2", time.time())
+        self.assertEqual(tf3ctl.follow_stamp(self.d, 41, "1_1"), "1_1")
+        self.assertFalse(os.path.exists(self.path("cmd", "2_2")))
+        self.assertEqual(read(self.path("cmd", "1_1")), sent)
+        with unittest.mock.patch.object(tf3ctl, "game_pids", lambda: []):  # start unknown: nothing moves either
+            self.assertEqual(tf3ctl.follow_stamp(self.d, 41, "1_1"), "1_1")
+        self.assertFalse(os.path.exists(self.path("cmd", "2_2")))
+
+    def test_a_hello_newer_than_the_write_does_not_hide_the_command(self):
+        # a probe greets between write_command and wait_pickup: following from the newest then would miss it
+        stamp = tf3ctl.write_command(self.d, 44, "info", {})
+        self.assertEqual(stamp, "1_1")
+        self.hello("2_2", time.time())
+        self.assertEqual(tf3ctl.follow_stamp(self.d, 44, None), "2_2", "from the newest: lost in 1_1")
+        self.assertFalse(os.path.exists(self.path("cmd", "2_2")))
+        self.assertEqual(tf3ctl.follow_stamp(self.d, 44, stamp), "2_2")
+        self.assertIn("id = 44,", read(self.path("cmd", "2_2")))
+
+    def test_wait_pickup_hands_the_command_to_a_probe_that_starts_meanwhile(self):
+        stamp = tf3ctl.write_command(self.d, 43, "info", {})
+        stop = threading.Event()
+
+        def probe():  # greets after the command was written, then reads only its own file
+            time.sleep(0.3)
+            write(self.path("cmd", "3_3"), "function data() return { id = 0 } end")
+            self.hello("3_3", time.time())
+            while not stop.is_set():
+                try:
+                    if "id = 43," in read(self.path("cmd", "3_3")):
+                        write(self.path("res", "43_ack"), "function data() return { id = 43 } end")
+                        return
+                except OSError:
+                    pass
+                time.sleep(0.05)
+        t = threading.Thread(target=probe)
+        t.start()
+        try:
+            # the log says "starting" (not settled): the real stdout.txt must not decide this test
+            starting = {"state": "starting", "gameState": "starting", "text": "the game is starting", "sinceAge": 0}
+            with unittest.mock.patch.object(tf3ctl, "PICKUP_TIMEOUT_SEC", 5), \
+                    unittest.mock.patch.object(tf3ctl, "game_state", lambda folder: starting), \
+                    unittest.mock.patch.object(tf3ctl, "menu_probe", lambda folder, st=None: None):
+                tf3ctl.wait_pickup(self.d, 43, stamp)  # raised GameNotReady / ToolError after 30 s before
+        finally:
+            stop.set()
+            t.join()
+        self.assertTrue(os.path.exists(self.path("res", "43_ack")))
 
 
 class CrashedDialogTest(unittest.TestCase):

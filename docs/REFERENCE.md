@@ -32,7 +32,9 @@ tf3ctl.py  --reads the answer, prints the JSON, removes old files
 
 `<userdata>` is `<Steam>/userdata/<your Steam id>/3493540/local`. The mod also writes a `remote_probe__hello_*`
 file on every load (who it is, the game state, the mod settings), which the tool uses to find the folder and to
-notice a new load. If `recordings` does not keep the files, the mod falls back to `keyframes`, then `mod_presets`.
+notice a new load. Each probe reads only the command file of its own stamp: a command written while the game
+was still starting (to the last run's stamp) is moved to the new probe's file once its hello appears, when the
+old hello is older than the running game's process (a load in the same game keeps the command where it was sent). If `recordings` does not keep the files, the mod falls back to `keyframes`, then `mod_presets`.
 The file format is described at the top of `content/remote.script.lua`.
 
 A few commands need the GUI's react state (opening windows, firing events, the vehicle store's code path). For those
@@ -2123,7 +2125,15 @@ or `publish`. Nothing is refused without it. It goes into `launched.json` (above
   only the mark it wrote (its `id`), not one written meanwhile by another owner's launch. `deadline` is `at` plus
   that launch's timeout (`--launch-timeout`, 240 s by default, a day at most) plus 60 s. A reader (tf3ctl's `status` shows it
   as `launching`) ignores it after `deadline`, or one from the future; a mark without `deadline` (an older
-  tf3ctl) is stale 180 s after `at`.
+  tf3ctl) is stale 180 s after `at`. It also holds `"toolPid"`, the process of the tf3ctl that waits.
+- A launch stopped midway (its tf3ctl killed while it waited for the main menu) leaves the mark but no
+  `launched.json`. The next tf3ctl call (any command, before the owner check) then writes `launched.json` for the
+  mark's owner and purpose, with `"adopted": true`, logs the `start` (with `"adopted": true`) and removes the mark,
+  when all of these hold: the mark still counts (before `deadline`), its `toolPid` is no running process started
+  before the mark (a mark without `toolPid` counts as stopped), no record of the running game is there, and
+  exactly one game process started between `at` and `deadline`. So the owner of that launch can send `quit` and the
+  rest without `--other-owner-ok`; another owner is refused as for any launch of someone else. A stale mark, a game
+  started outside that time (from Steam) or several games give no record, and the command is refused as before.
 
 ### Sharing the game with the user (`coop`)
 

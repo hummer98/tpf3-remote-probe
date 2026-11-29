@@ -31,6 +31,7 @@ tf3ctl.py  --答えを読み、JSON を出力し、古いファイルを消す
 
 `<userdata>` は `<Steam>/userdata/<Steam の ID>/3493540/local` です。MOD はロードのたびに `remote_probe__hello_*`
 のファイル (自分は誰か、ゲームの状態、MOD の設定) も書き、ツールはそれでフォルダを見つけ、新しいロードに気づきます。
+MOD は自分の stamp の命令のファイルだけを読みます。ゲームの起動中に (前の回の stamp へ) 書いた命令は、新しい hello が出たときに、その stamp のファイルへ移します。移すのは、前の hello が動いているゲームのプロセスより古いときだけです (同じゲームの中のロードでは、送った先に残します)。
 `recordings` にファイルが残らなければ `keyframes`、最後に `mod_presets` を使います。ファイルの形式は
 `content/remote.script.lua` の冒頭にあります。
 
@@ -1917,7 +1918,8 @@ owner (`--owner` か `TF3CTL_OWNER`) を付けた `launch` と `restart` は、�
   - `end`: `how` は `quit` (`--kill` も。そのときは `"killed": true`)・`restart` (古い pid。新しい pid の `start` より前に書く。`restart` が quit のあと、ゲームを起こし直す前に止まったとき (`--lang` の誤り・Ctrl-C など) は `quit`。その間にほかの呼び出しが古いプロセスの終わりを見つけたときも `quit`)・`gone` (tf3ctl の外でプロセスが終わった (クラッシュ、手で閉じた) のを、あとの tf3ctl の呼び出しが見つけた。`"seenGone": true` が付き、`at` は見つけた時刻で、終わった時刻ではない)。1 つの pid に `end` は多くても 1 つ。`quit` / `restart` が終わるのを待っている間に、ほかの呼び出しがプロセスの終わりを見つけたときは、その `how` で書く。`start` から 600 秒より後に起きたプロセスが同じ pid を持っていたら、別のプロセスとみなして `gone` にする。
 
   起こして、まだ終わっていないプロセスは、owner と purpose と一緒に記録の隣の `sessions_open.json` に持ちます (owner の無い launch も記録するため)。書けないときは stderr に警告を出すだけで、命令は続けます。
-- 起動中の印: `launched.json` の隣の `launching.json`。`{"v": 1, "owner", "purpose", "cmd": "launch" | "restart", "at": <epoch 秒>, "deadline": <epoch 秒>, "id"}`。owner を付けた起動が、ゲームのプロセスを作る直前に書き (使用の記録と同じく、設定ファイルがあるときだけ。`status` に出るのもそのときだけ)、`launched.json` を書いたとき・起動が失敗したときに消します。消すのは自分が書いた印 (`id`) だけで、その間にほかの owner の起動が書いた印は残します。`deadline` は `at` にその起動の待ち時間 (`--launch-timeout`、初期設定 240 秒、多くても 1 日) と 60 秒を足した時刻です。読む側 (tf3ctl の `status` は `launching` として出す) は、`deadline` を過ぎたものと、未来の時刻のものを無視します。`deadline` の無い形 (古い tf3ctl) は、`at` から 180 秒で古いとみなします。
+- 起動中の印: `launched.json` の隣の `launching.json`。`{"v": 1, "owner", "purpose", "cmd": "launch" | "restart", "at": <epoch 秒>, "deadline": <epoch 秒>, "id"}`。owner を付けた起動が、ゲームのプロセスを作る直前に書き (使用の記録と同じく、設定ファイルがあるときだけ。`status` に出るのもそのときだけ)、`launched.json` を書いたとき・起動が失敗したときに消します。消すのは自分が書いた印 (`id`) だけで、その間にほかの owner の起動が書いた印は残します。`deadline` は `at` にその起動の待ち時間 (`--launch-timeout`、初期設定 240 秒、多くても 1 日) と 60 秒を足した時刻です。読む側 (tf3ctl の `status` は `launching` として出す) は、`deadline` を過ぎたものと、未来の時刻のものを無視します。`deadline` の無い形 (古い tf3ctl) は、`at` から 180 秒で古いとみなします。待っている tf3ctl のプロセス番号 `"toolPid"` も入ります。
+- 途中で止まった起動 (メインメニューを待つ間に tf3ctl が殺された) は、印を残し、`launched.json` を書きません。そのときは、次の tf3ctl の呼び出し (どの命令でも、owner の検査の前) が、印の owner と purpose で `launched.json` を書き (`"adopted": true` 付き)、使用の記録に `start` を足し (`"adopted": true` 付き)、印を消します。条件は全部: 印がまだ有効 (`deadline` の前)、`toolPid` が印より前に始まった動いているプロセスでない (`toolPid` の無い印は止まったとみなす)、動いているゲームの記録が無い、`at` から `deadline` の間に始まったゲームのプロセスがちょうど 1 つ。これで、その起動の owner は `--other-owner-ok` なしで `quit` などを送れます。ほかの owner は、ほかの人の起動と同じく断られます。古い印・その時間の外に始まったゲーム (Steam から)・ゲームが複数のときは記録を書かず、これまでどおり断ります。
 
 ### ユーザーと同じゲームを使う (`coop`)
 

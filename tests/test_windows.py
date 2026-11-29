@@ -578,7 +578,7 @@ class MergedCommandsOnWindows(unittest.TestCase):
             self.mod.write_launched(4242, cmd="launch")  # %LOCALAPPDATA%\tf3ctl\launched.json, no uid check
         self.assertTrue(os.path.isfile(os.path.join(self.dir.name, "tf3ctl", "launched.json")))
         reads = [{"ok": False, "needsChange": True}]
-        with unittest.mock.patch.object(self.mod, "wait_pickup", lambda folder, cid: None), \
+        with unittest.mock.patch.object(self.mod, "wait_pickup", lambda folder, cid, stamp=None: None), \
                 unittest.mock.patch.object(self.mod, "wait_answer", lambda *a, **k: reads.pop(0)):
             code, res, _ = self.ctl("--owner", "alice", "mod", "m", "c")
         self.assertEqual(code, 4)
@@ -594,7 +594,7 @@ class MergedCommandsOnWindows(unittest.TestCase):
         answers = [{"ok": False, "needsChange": True}, {"ok": True, "result": 2}]
         replaced = []
         real_replace = self.mod.replace_file
-        with unittest.mock.patch.object(self.mod, "wait_pickup", lambda folder, cid: None), \
+        with unittest.mock.patch.object(self.mod, "wait_pickup", lambda folder, cid, stamp=None: None), \
                 unittest.mock.patch.object(self.mod, "wait_answer", lambda *a, **k: answers.pop(0)), \
                 unittest.mock.patch.object(self.mod, "replace_file",
                                            lambda src, dst: replaced.append(dst) or real_replace(src, dst)):

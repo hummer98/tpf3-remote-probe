@@ -18,6 +18,8 @@ is separate and does not follow the release version.
 
 ### Fixed
 
+- A launch whose tf3ctl was killed while it waited for the main menu left `launching.json` but no `launched.json`, so even its owner's `quit` was refused ("not started by tf3ctl with an --owner"). The next call now writes `launched.json` from that mark (its owner and purpose, `"adopted": true`) when the mark still counts, its tf3ctl (`"toolPid"`, new in the mark) is gone and exactly one game process started in the mark's time; another owner, a stale mark or a game from Steam are refused as before.
+- A command sent while the game was still starting (for example `info` right after a launch) went to the last run's command file, which the new probe never reads, and failed after 30 s with "did not pick up ... although the log says the game is in the main menu". It now moves to the new probe's file once that probe greets (only from a hello older than the running game, so a load in the same game never hands it to the next save's probe).
 - A local/mods folder name given to `--add` / `--remove` / `--set-mods` / `--param` is sent as its modId (from its `mod.json`), not as the folder name: the game finds a mod by modId only, and a folder name made it assert in GetModDesc (ModRep.cpp:347) at the start (2026-11-27).
 
 ## [1.1.2] - 2026-11-26
