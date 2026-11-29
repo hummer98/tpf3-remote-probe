@@ -91,7 +91,7 @@ is (a menu, loading, the main menu without the probe, closed, crashed with its F
 `gameState` field says which), 4 refused,
 nothing sent: the running game is not this `--owner`'s (see
 "Only the owner who started the game changes it"), one of the commands that check for a test save
-(`road --ignore-errors`, `lights --off`, `running-costs` writes, `eval --write`) on another save, a command
+(`road --ignore-errors`, `lights --off`, `stop --remove`, `running-costs` writes, `eval --write`) on another save, a command
 the configuration file does not enable (see "Configuration file"), or `mod ... --read-only` for a command its mod
 does not tag `reads` (`"refused": "not-read-only"`).
 
@@ -711,6 +711,7 @@ python3 tools/tf3ctl.py road --from 2564,2400,110 --to 2636,2400,110 --snap 1 --
 python3 tools/tf3ctl.py road --from-node 4077 [--from 1504.5,-300] --to 1620,-300 [--dry-run]   # join node 4077
 python3 tools/tf3ctl.py road --inspect-node 4077     # read only: what road reads of one node
 python3 tools/tf3ctl.py lights --node 4077 --off [--dry-run]   # test saves only (checked): a junction's light off
+python3 tools/tf3ctl.py stop --remove 31660 [--dry-run [--engine-check]]   # test saves only (checked): a road stop off (see `stop --remove`)
 python3 tools/tf3ctl.py lanes --edge 9010            # read only: a piece's lanes (see "A road's lanes")
 python3 tools/tf3ctl.py strips --edge 9010           # read only: the parallel strips a track is in (see "Parallel strips")
 ```
@@ -953,6 +954,47 @@ autosave loaded again saves under any name.
   what the callback's entities hold, whether nodes are indeed not in the octree, and what becomes of a town road
   the new piece crosses (the proposal adds no crossing node: does the engine add one, refuse, or lay one over
   the other).
+
+### A road stop off its street (`stop --remove`: test saves only)
+
+```
+python3 tools/tf3ctl.py stop --remove 31660 --dry-run                  # read only: what it would take off
+python3 tools/tf3ctl.py stop --remove 31660 --dry-run --engine-check   # asks the engine (changes the game)
+python3 tools/tf3ctl.py stop --remove 28303                            # one station of a two-sided stop
+```
+
+- Takes a road stop (a bus or tram stop: a station standing on a street piece as its edge object, `STOP_LEFT` /
+  `STOP_RIGHT`) off its street. `ID` is a station's entity, or a station group's (every station of the group goes; a
+  two-sided stop is a group of two). A station asked alone whose group has others: only it goes, the rest and the
+  group stay (`groupKept: true`).
+- Why not `edgeObjectsToRemove` alone: the engine takes it and nothing goes (the stations and their group stood after
+  it, in a game 2026-11-29). `SimpleStreetProposal` (type.d.tl) changes a street by removing it and adding it again,
+  and its added edges' objects must match what `edgeObjectsToRemove` names. So the piece is removed and laid again
+  as it was (its `BASE_EDGE` cloned: lanes, a tram track, template and shape kept; `BASE_EDGE_STREET` and
+  `PLAYER_OWNED` carried), its objects without the stops (a signal on it stays), the stations in
+  `edgeObjectsToRemove`, and the junction set-ups at its ends that name the piece remade with the new piece (-1) in
+  its place. Sent as `makeWorldBuildProposalCmd(proposal, Context (nothing knocked down, errors not ignored), false, true)`.
+- **For test saves only, or in this owner's coop**: tf3ctl refuses it (exit 4, `"refused": "stop"`, nothing sent)
+  by the same rule as `lights --off`, its dry runs too (what it would take off is the loaded save's), and the mod
+  checks the save name again. A plain `--dry-run` only reads (no owner check); `--engine-check` (only with
+  `--dry-run`) asks the engine (`makeProposalData`) and goes through the owner check like `road --engine-check`.
+- Refused before anything is sent: no such entity; an entity that is neither a stop (`getEdgeForEdgeObject` gives
+  no piece) nor a station group (a node, a piece, a vehicle); a signal or another edge object that is not a stop;
+  a station group without stations; a station of a station construction (`build --remove` takes those); stops on
+  more than one piece (take them one by one); a construction's piece; a station a line still stops at (take the
+  stop off the line, or the line away, first); a list (the piece's objects, a set-up's connections) that does not
+  read back as written.
+- The answer: `entity`, `stations` (each `id`, `name`, `side` `left` / `right`), `group` (`id`, `name`, `stations`;
+  none when the station has no group), `groupKept`, `edge` (`id`, `node0`, `node1`, `objectsBefore`,
+  `objectsAfter`), `nodeConfigs` (the nodes whose set-ups are remade; not on a plain dry run), `testSave` / `coop`,
+  `note`. `--dry-run`: `dryRun`, `sent: false`, `checked`; with `--engine-check` also `verdict` (`buildable`,
+  `buildable with warnings`, `refused`: then `ok: false`), the engine's errors and warnings. Sent: `sent`, then
+  `removed` (the engine said done and every station is gone, read back with `entityExists`), `standing` (the
+  stations still there), `edgeAfter` (the piece between the old nodes now: `id`, `objects`). Done with a station
+  standing is an error.
+- **Not checked in game yet** (written 2026-11-29): whether the engine takes the piece laid again (its id changes)
+  and the stops go, and whether the piece stays joined at its ends. Look at it with `road --inspect-node` on
+  `edge.node0` / `node1`.
 
 ### Track pieces by coordinates (`track`)
 
@@ -2163,7 +2205,7 @@ tf3ctl.py --owner bob coop end
   changing the running game is not guarded more than that): reading commands, `camera`, `window` (`--close-all`
   too), `event`, `build`, `road`, `tool`, `buy`, `line`, `terrain`, `town`, `speed`, `run`, `pause`,
   `calendar-speed`, other mods' commands (`mod`, sent as `modChange`), ... without `--user-asked`. The commands
-  meant for test saves only (`road --ignore-errors`, `lights --off`, `running-costs` writes, `eval --write`) go
+  meant for test saves only (`road --ignore-errors`, `lights --off`, `stop --remove`, `running-costs` writes, `eval --write`) go
   on the user's own saves too (`eval --write` only with `--user-asked`, see `eval`): tf3ctl sends `_coop` (the
   coop's owner) and the mod takes it in place of a test save's name. The mod takes any non-blank `_coop` as it
   comes (it cannot read the launch record): tf3ctl drops a `_coop` written by hand and names it only after its
@@ -2236,7 +2278,7 @@ and `status` carries `"config": {"path", "state"}` (`"file"`, or `"none"`: no fi
 |---|---|---|
 | `ownerCheck` | `false` | game-changing commands go only to the game this `--owner` started (below) |
 | `coop` | `false` | `coop start` / `end` and `launch --coop`; off, they are refused (exit 4, `"refused": "config"`). Needs `ownerCheck` true: `coop` without it makes the file unreadable |
-| `testSavePrefixes` | `["probe-"]` | the save names that count as test saves: the checks of `road --ignore-errors`, `lights --off`, `running-costs` writes and `eval --write`, where `save` may write during coop, which loads may take `--param hummer_remote_probe:gameScript=2`, and which coop commands count as changes to a person's game |
+| `testSavePrefixes` | `["probe-"]` | the save names that count as test saves: the checks of `road --ignore-errors`, `lights --off`, `stop --remove`, `running-costs` writes and `eval --write`, where `save` may write during coop, which loads may take `--param hummer_remote_probe:gameScript=2`, and which coop commands count as changes to a person's game |
 | `testSaveDigitFirst` | `false` | a name with one digit first (`3-probe`) is a test save too |
 | `userSaves` | `[]` | a person's own saves, named whole (ASCII case ignored, `.sav` optional), that never count as test saves, even when a `testSavePrefixes` entry or the digit rule fits their names (`["aom-ops-hard-2-unlock"]` under `aom-ops-`): every check above takes them as a person's save. tf3ctl sends the list to the mod with the rules, and the mod checks it too (an older tf3ctl sends none: the mod then has none). `save` never writes them, in coop or not: a `save` to one of these names, or a `save` with no name while one of them (or a save not known) is loaded, is refused (exit 4, `"refused": "user-save"`, nothing sent; `--other-owner-ok` and `--user-asked` do not change it), and the mod refuses it again |
 | `pointer` | `false` | the `pointer` command |
@@ -2254,9 +2296,9 @@ sends the test saves' names and the modhub lists with each command that needs th
 (without them: `probe-` only, no modhub folder).
 
 **Debug commands** change the game as no player can: `stock set`, `steps`, `money`, `town develop` / `size` /
-`connect`, `company init`, `running-costs` writes, `lights --off`, `road --ignore-errors` and `eval --write`. They
-are meant for test saves, but only four check the loaded save's name (`testSavePrefixes`, not `userSaves`): `road --ignore-errors`,
-`lights --off`, `running-costs` writes and `eval --write` (in this owner's coop they go on any save, the
+`connect`, `company init`, `running-costs` writes, `lights --off`, `stop --remove`, `road --ignore-errors` and `eval --write`. They
+are meant for test saves, but only five check the loaded save's name (`testSavePrefixes`, not `userSaves`): `road --ignore-errors`,
+`lights --off`, `stop --remove`, `running-costs` writes and `eval --write` (in this owner's coop they go on any save, the
 person's too). The others go to any save, as a debug tool does, with the usual owner check. Their answers (not a
 dry run's) carry `saveNote`: the save's contents changed, and saving keeps the change (`running-costs`: the model,
 for the rest of the session; `eval --write`: whatever the code did).

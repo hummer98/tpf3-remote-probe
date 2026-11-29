@@ -134,6 +134,9 @@ mod's hello file and waits for the answer file. Answers carry one JSON string; t
             # track pieces as road builds roads (RoadType TRACK; --tunnel: edge type TUNNEL, the ends' z required);
             # --batch pieces.json: at most 16 in one proposal, "@a" for a node the pieces share (a switch where
             # three meet). The answer gives the edges (pieceEdges) and the engine's errors. Not checked in a game yet
+  tf3ctl.py stop --remove 31660 [--dry-run [--engine-check]]   # test saves only (coop: any): a road stop (bus /
+            # tram stop: a station on a street piece), or every stop of a station group, taken off its street
+            # (the piece laid again without it); refused while a line stops there. Not checked in a game yet
   tf3ctl.py road --inspect-node 4077   # read only: the node's pieces, construction, set-up (with its
             # trafficLightPreference YES / NO / AUTO), octree hits
   tf3ctl.py lights --node 4077 --off [--dry-run]   # test saves only (coop: any): the junction's traffic light
@@ -195,9 +198,9 @@ JSON ("refused": "config-broken"), exit 2. Only `tf3ctl.py config` still answers
 {"path", "state": "file" or "none"}.
 
 The debug commands (stock set, steps, money, town develop / size / connect, company init, running-costs writes,
-lights --off, road --ignore-errors, eval --write) change the save's contents as no player can: their answers carry
-"saveNote" (saving keeps the change). They are meant for test saves, but only road --ignore-errors, lights --off,
-running-costs writes and eval --write check that a test save (testSavePrefixes, not userSaves) is loaded (or that
+lights --off, stop --remove, road --ignore-errors, eval --write) change the save's contents as no player can: their
+answers carry "saveNote" (saving keeps the change). They are meant for test saves, but only road --ignore-errors,
+lights --off, stop --remove, running-costs writes and eval --write check that a test save (testSavePrefixes, not userSaves) is loaded (or that
 this --owner's coop is on: then any save); the others go to any save.
 
 --owner (or TF3CTL_OWNER) names the client sending commands (a person or a script). It is shown (status:
@@ -229,8 +232,8 @@ user's saves are what matters): save goes only to a test save's name, and with a
 --user-asked; quit, load, newgame and restart are the user's, and modhub validate / publish are not sent: exit 4,
 "refused": "coop". eval --write on a person's save needs --user-asked too (its code runs with every global, so it
 could reach the real save). The rest goes, without --user-asked: speed, run, pause, calendar-speed, window
---close-all, the debug commands, and the test-save-only ones (road --ignore-errors, lights --off, running-costs
-writes) on the person's save too (the mod is told it is this owner's coop: _coop; tf3ctl names it, a _coop written
+--close-all, the debug commands, and the test-save-only ones (road --ignore-errors, lights --off, stop --remove,
+running-costs writes) on the person's save too (the mod is told it is this owner's coop: _coop; tf3ctl names it, a _coop written
 by hand is dropped). A game-changing command on a
 person's save sets "modified" and counts "changes"; status and coop end say so. coop end removes the mark.
 A mark whose until has passed, or a malformed one (no client, until not a finite number or more than 7 days ahead),
@@ -245,7 +248,7 @@ Exit codes: 0 ok, 1 the game answered with an error, 2 no answer / tool error / 
 be read, 3 the game cannot answer where it is (menu, loading, main menu, closed, crashed with its Fatal Error dialog open:
 the output's gameState says which; for a watcher, `state` or `state --crashed` is the steady form),
 4 refused, nothing sent: the running game is not this --owner's (see --owner above), road --ignore-errors / lights
---off / a running-costs write / eval --write on a save that is not a test save, a command the configuration does not enable
+--off / stop --remove / a running-costs write / eval --write on a save that is not a test save, a command the configuration does not enable
 ("refused": "config"), or mod --read-only for a command its mod does not tag reads ("refused": "not-read-only").
 
 Environment: TF3_REMOTE_DIR = the exchange folder (default: the newest hello file under Steam's userdata),
@@ -298,7 +301,7 @@ CHANGES_GAME = {"speed", "run", "load", "save", "newgame", "window", "quit", "ev
                 "replace", "sell", "money", "line", "connect", "camera", "buildTool", "scriptEvent", "rename",
                 "build", "road", "track", "terrain", "town", "modhubValidate", "modhubPublish",
                 "stockSet", "steps", "townDevelop", "townSize", "companyInit", "townConnect", "runningCostsSet", "lightsOff",
-                "modChange", "calendarSpeedSet", "evalWrite"}  # window: what the player sees  # poll: only the mod's file reads
+                "stopRemove", "modChange", "calendarSpeedSet", "evalWrite"}  # window: what the player sees  # poll: only the mod's file reads
 # modhubValidate: no save changes and nothing written to mod.io, but it runs the game's validator for minutes and
 # aborts a validation a person may have started on the My Mods page. modhubStatus only reads. modhubPublish uploads.
 # modChange: another mod's command tagged "changes" (or untagged); modList and modRead (tagged "reads") only read.
@@ -482,7 +485,7 @@ def config_broken_text():
 
 TEST_SAVE_PREFIX_MIN = 3  # a 1-2 character prefix ("a", "3-") is the start of many a player's save name
 # everything a test save's name decides (is_test_save's callers), for the warnings
-TEST_SAVE_USES = ("road --ignore-errors, lights --off, running-costs writes and eval --write, save during coop, loads with "
+TEST_SAVE_USES = ("road --ignore-errors, lights --off, stop --remove, running-costs writes and eval --write, save during coop, loads with "
                   "gameScript=2, and which coop commands count as changes")
 
 
@@ -1064,7 +1067,8 @@ def changes_game(cmd, args):
     args = args or {}
     # road --dry-run --engine-check: the engine evaluates the proposal (makeProposalData), so it counts as changing
     # the game (ask for the game first), unlike a plain dry run
-    if cmd in ("road", "track", "build") and args.get("engineCheck") is True:
+    # (stopRemove's plain dry run only reads; with engineCheck it asks the engine too)
+    if cmd in ("road", "track", "build", "stopRemove") and args.get("engineCheck") is True:
         return True
     if cmd not in DRY_RUN_CHANGES and (args.get("dryRun") is True or args.get("list") is True):
         return False
@@ -1215,6 +1219,23 @@ def lights_check(cmd, args):
     return loaded_test_save_or_refuse(head, LightsRefused)
 
 
+class StopRemoveRefused(OwnerRefused):
+    """stop --remove on a game that is not a test save's (outside this owner's coop), or under another coop mark;
+    nothing was sent. Exit code 4."""
+    refused = "stop"
+
+
+def stop_remove_check(cmd, args):
+    """Before stopRemove (stop --remove, its --dry-run too, as lights --off's: what it would take off is the loaded
+    save's): the loaded save's name, which the mod checks again (_testSave), when it is a test save's or this owner's
+    coop is on; else StopRemoveRefused, nothing sent. None for any other command."""
+    if cmd != "stopRemove":
+        return None
+    head = ("refused 'stop --remove', nothing sent (for test saves only: it takes a stop off a street and lays the "
+            "street piece again): ")
+    return loaded_test_save_or_refuse(head, StopRemoveRefused)
+
+
 class EvalRefused(OwnerRefused):
     """eval --write on a game that is not a test save's (outside this owner's coop), or under another coop mark;
     nothing was sent. Exit code 4."""
@@ -1234,9 +1255,9 @@ def eval_write_check(cmd, args):
 
 def test_save_checks(cmd, args):
     """The loaded test save's name for the commands that go to test saves only (road --ignore-errors, running-costs
-    writes, lights --off, eval --write), which the mod checks again (_testSave); None for any other command. Refuses
-    (nothing sent) as each check says."""
-    for check in (ignore_errors_check, running_costs_check, lights_check, eval_write_check):
+    writes, lights --off, stop --remove, eval --write), which the mod checks again (_testSave); None for any other
+    command. Refuses (nothing sent) as each check says."""
+    for check in (ignore_errors_check, running_costs_check, lights_check, stop_remove_check, eval_write_check):
         save = check(cmd, args)
         if save is not None:
             return save
@@ -1561,7 +1582,7 @@ EVAL_WRITE_NOTE = ("eval --write ran code with every global: the save's contents
 DEBUG_COMMANDS = {"stockSet": "stock set", "steps": "steps", "money": "money", "townDevelop": "town develop",
                   "townSize": "town size", "townConnect": "town connect", "companyInit": "company init",
                   "runningCostsSet": "running-costs --set-* / --scale-*", "lightsOff": "lights --off",
-                  "evalWrite": "eval --write"}
+                  "stopRemove": "stop --remove", "evalWrite": "eval --write"}
 
 
 def debug_command(cmd, args):
@@ -1647,7 +1668,8 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
     other = check_game_owner(cmd, args, pids=running)  # before anything is written to the exchange folder
     # the processes that check saw: a command waiting for its pickup moves only to their probes (follow_stamp)
     game = {p: process_start(p) for p in running}
-    # (road --ignore-errors, running-costs writes, lights --off, eval --write: a test save, or this owner's coop)
+    # (road --ignore-errors, running-costs writes, lights --off, stop --remove, eval --write: a test save, or this
+    # owner's coop)
     test_save = test_save_checks(cmd, args)
     user_save_check(cmd, args, other)  # (save: never to a userSaves name; the mod checks it again)
     folder = folder or exchange_dir()
@@ -4267,6 +4289,21 @@ def lights_args(ns):
     args = {"node": ns.node}
     if ns.dry_run:
         args["dryRun"] = True
+    return args
+
+
+def stop_args(ns):
+    """stop --remove ID [--dry-run [--engine-check]]: stopRemove's args (send checks the loaded save and coop:
+    stop_remove_check)."""
+    if ns.remove < 0:
+        raise ToolError("--remove must be a road stop's or a station group's entity id (0 or more)")
+    if ns.engine_check and not ns.dry_run:
+        raise ToolError("--engine-check goes with --dry-run (the real send is checked by the engine anyway)")
+    args = {"entity": ns.remove}
+    if ns.dry_run:
+        args["dryRun"] = True
+    if ns.engine_check:
+        args["engineCheck"] = True
     return args
 
 
@@ -7600,6 +7637,19 @@ def make_parser():
     li.add_argument("--off", action="store_true", help="take its traffic light off (required)")
     li.add_argument("--dry-run", action="store_true", help="make the proposal and ask the engine (makeProposalData); "
                     "nothing is sent. Test saves only all the same")
+    so = sub.add_parser("stop", help="changes the save's contents (saving keeps it); take a road stop (a bus or tram "
+                        "stop: a station standing on a street piece) off its street, or every stop of a station "
+                        "group: the piece is removed and laid again as it was without them. Refused while a line "
+                        "stops there. Test saves only, or any save in this owner's coop (changes the game). Not "
+                        "checked in a game yet")
+    so.add_argument("--remove", type=int, required=True, metavar="ID", help="the stop's station entity, or its "
+                    "station group (a two-sided stop's group: both sides go); a station of a construction (a "
+                    "station building) is refused: build --remove takes those")
+    so.add_argument("--dry-run", action="store_true", help="read only: the stations (id, name, side), the station "
+                    "group and the street piece (id, nodes, objects before and after); nothing is sent. Test saves "
+                    "only all the same")
+    so.add_argument("--engine-check", action="store_true", help="with --dry-run: also make the proposal and ask the "
+                    "engine (makeProposalData); never sent")
     te = sub.add_parser("terrain", help="replace a rectangle's ground: flat at a height, or a uniform slope along x "
                         "or y (one whole-map replacement, as the map editor's); in the map editor only, unless "
                         "--in-game")
@@ -8367,6 +8417,8 @@ def main(argv=None):
             res = check_build_answer(args, send("track", args, timeout=BUILD_TIMEOUT_SEC), log_path, log_start)
         elif ns.cmd == "lights":
             res = send("lightsOff", lights_args(ns), timeout=BUILD_TIMEOUT_SEC)
+        elif ns.cmd == "stop":
+            res = send("stopRemove", stop_args(ns), timeout=BUILD_TIMEOUT_SEC)
         elif ns.cmd == "water":
             res = send("water", water_args(ns))
         elif ns.cmd == "terrain":

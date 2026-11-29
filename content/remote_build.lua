@@ -24,6 +24,7 @@ function M.new(ctx)
 	local finishRoad, roadLost -- (the road command's, below)
 	local finishTrack, trackLost -- (the track command's, below)
 	local finishLights, lightsLost, lightPreference -- (the lights command's, below)
+	local finishStop, stopLost -- (the stop command's, below)
 	local joinsOf -- (below, before finish)
 	local streetEdgesNear -- (below, after place: place and joinsOf call it)
 	local engineCheck -- (below, by the road command; place's dry run with engineCheck calls it too)
@@ -843,6 +844,8 @@ function M.new(ctx)
 			finishTrack(job, out, res)
 		elseif job.kind == "lights" then
 			finishLights(job, out, res)
+		elseif job.kind == "stop" then
+			if finishStop(job, out, res) then return end
 		elseif job.kind == "place" then
 			local cons = {}
 			for _, e in ipairs(res.entities) do
@@ -962,6 +965,7 @@ function M.new(ctx)
 		if job.kind == "road" then return roadLost(job, why) end
 		if job.kind == "track" then return trackLost(job, why) end
 		if job.kind == "lights" then return lightsLost(job, why) end
+		if job.kind == "stop" then return stopLost(job, why) end
 		if job.kind == "place" then
 			local o = job.out
 			for _, e in ipairs(constructionsNear(o.at.x, o.at.y, FIND_M)) do
@@ -3287,6 +3291,386 @@ function M.new(ctx)
 		end
 		return fail(job.id, why .. "; the node's trafficLightPreference reads " ..
 			tostring(after.trafficLightPreference or after.unread) .. " (look at it: road --inspect-node)")
+	end
+
+	---------------------------------------------------------------------------------------------------------------
+	-- stop --remove ID (stopRemove): a road stop (a bus or tram stop: a station that is an edge object of a street,
+	-- STOP_LEFT / STOP_RIGHT in its BASE_EDGE objects, engine.d.tl) taken off its street, or every stop of a station
+	-- group (a two-sided stop is a group of two such stations). Its stations put in edgeObjectsToRemove alone are
+	-- taken by the engine and nothing goes (mod-keeper, probe-bhp19-1, 2026-11-29: stations 28303 / 28366, and their
+	-- group 31660, stood after it): type.d.tl SimpleStreetProposal says a street is changed by removing it and adding
+	-- it again, and that edgesToAdd's edge object references "must match the content of edgeObjectsToRemove". So the
+	-- piece is removed and laid again as it is (its BASE_EDGE cloned: its lanes, a hand-laid tram track among them,
+	-- its template and shape kept), its objects without the stops, and the junction set-ups at its ends that name it
+	-- remade with the new piece's id (-1) in its place (their connections and crosswalks; nothing else changes).
+	-- Laid again rather than through replaceSegment (the bus hub planner's way of adding a stop): replaceSegment
+	-- lays the piece from its street type, which loses a tram track and its ways through the nodes (the planner
+	-- carries them back by hand); a clone has nothing to carry. Cargo Drag (mod.io 6443475, facilities.lua) takes a
+	-- stop off the same way. Refused (nothing sent) when the stops are not all on one piece, the piece is a
+	-- construction's (build --remove takes those), a line still stops there (its stops would point at nothing: the
+	-- line has to lose the stop first), or a list does not read back as written. Not checked in a game yet
+	-- (written 2026-11-29).
+	local NOTE_STOP = "the street piece removed and laid again as it was (its BASE_EDGE cloned) without the stops, " ..
+		"the stops in edgeObjectsToRemove and the set-ups at its ends remade with the new piece; not checked in a " ..
+		"game yet: look at it (road --inspect-node on its ends: the piece joined as before)"
+
+	-- an edge object's type by name (EdgeObjectType, type.d.tl), or the number when it is none of these
+	local function objectKind(t)
+		for _, name in ipairs({ "STOP_LEFT", "STOP_RIGHT", "SIGNAL" }) do
+			local v = enumOf("EdgeObjectType", name)
+			if v ~= nil and t == v then return name end
+		end
+		return tostring(t)
+	end
+
+	-- a piece's edge objects as { id, type } pairs (BaseEdge.objects: {{Entity, EdgeObjectType}}), or nil and why: a
+	-- list that does not read whole is not taken for a short one (what is not read would be lost from the street)
+	local function edgeObjects(base)
+		local ok, v = pcall(function() return base.objects end)
+		if not ok then return nil, "its objects could not be read (" .. tostring(v) .. ")" end
+		if v == nil then return {} end
+		local okN, n = pcall(function() return #v end)
+		if not okN or type(n) ~= "number" then return nil, "its objects could not be read (no length)" end
+		local out = {}
+		for i = 1, n do
+			local okP, id, t = pcall(function() return v[i][1], v[i][2] end)
+			id = okP and tonumber(id) or nil
+			if id == nil or t == nil then return nil, "its objects could not be read (item " .. i .. ")" end
+			out[i] = { id, t }
+		end
+		return out
+	end
+
+	-- the stops of an entity: a station group's stations, or the station itself -> { stations, group }, or nil and why
+	local function stopsOf(e)
+		local sg = comp(e, "STATION_GROUP")
+		if sg ~= nil then
+			local list = ids(core.field(sg, "stations"))
+			if #list == 0 then return nil, string.format("station group %d has no stations: nothing sent", e) end
+			return { stations = list, group = e, asked = "group" }
+		end
+		-- (its group is read later, once it is known to stand on a street: getStationGroup is not asked of an entity
+		-- that may be no station at all)
+		return { stations = { e }, asked = "station" }
+	end
+
+	-- the street piece a station stands on as an edge object (-1 / nil: none, or it could not be read)
+	local function edgeOfObject(st)
+		local ok, v = pcall(function() return api.engine.system.streetSystem.getEdgeForEdgeObject(st) end)
+		if not ok then return nil, "getEdgeForEdgeObject(" .. st .. "): " .. tostring(v) end
+		return tonumber(v)
+	end
+
+	function B.stopRemove(c)
+		local r, err = core.stopRemoveRequest(c.args)
+		if not r then return fail(c.id, err) end
+		local id = r.entity
+		local exists = try(function() return api.engine.entityExists(id) end)
+		if exists == false then return fail(c.id, string.format("%d is no entity: nothing sent", id)) end
+		local found, why = stopsOf(id)
+		if not found then return fail(c.id, why) end
+		if try(function() return api.engine.system.streetSystem.getEdgeForEdgeObject end) == nil then
+			return fail(c.id, "api.engine.system.streetSystem.getEdgeForEdgeObject is not there: nothing sent")
+		end
+		-- every station on a street piece as one of its stops, all on the same piece
+		local edge, perEdge, stations = nil, {}, {}
+		for _, st in ipairs(found.stations) do
+			local e, eerr = edgeOfObject(st)
+			if eerr then return fail(c.id, eerr .. ": nothing sent") end
+			if e == nil or e < 0 then
+				if found.asked == "station" then
+					return fail(c.id, string.format("%d is neither a road stop (an edge object of a street: " ..
+						"getEdgeForEdgeObject gives %s) nor a station group (a station construction's station: " ..
+						"build --remove takes the construction): nothing sent", id, tostring(e)))
+				end
+				return fail(c.id, string.format("station %d of station group %d stands on no street (a station " ..
+					"construction's: build --remove takes those): nothing sent", st, id))
+			end
+			perEdge[e] = perEdge[e] or {}
+			table.insert(perEdge[e], st)
+			edge = edge or e
+			stations[#stations + 1] = { id = st, name = nameOf(st), edge = e }
+		end
+		local edgeCount = 0
+		for _ in pairs(perEdge) do edgeCount = edgeCount + 1 end
+		if edgeCount > 1 then
+			local parts = {}
+			for e, list in pairs(perEdge) do
+				local s = {}
+				for i, st in ipairs(list) do s[i] = tostring(st) end
+				parts[#parts + 1] = "piece " .. e .. ": " .. table.concat(s, ", ")
+			end
+			table.sort(parts)
+			return fail(c.id, "the stops stand on " .. edgeCount .. " street pieces (" .. table.concat(parts, "; ") ..
+				"): take them off one by one (stop --remove STATION): nothing sent")
+		end
+		local sc = try(function() return api.engine.system.streetConnectorSystem end)
+		local okO, owner = pcall(function() return sc.getConstructionEntityForEdge(edge) end)
+		owner = okO and tonumber(owner) or nil
+		if owner == nil then
+			return fail(c.id, "whether street piece " .. edge .. " is a construction's could not be read: nothing sent")
+		end
+		if owner >= 0 then
+			return fail(c.id, string.format("street piece %d is construction %d's: stop does not change a " ..
+				"construction's piece (build --remove takes the construction): nothing sent", edge, owner))
+		end
+		local base = comp(edge, "BASE_EDGE")
+		if base == nil then return fail(c.id, "street piece " .. edge .. " could not be read (BASE_EDGE): nothing sent") end
+		local objects, oerr = edgeObjects(base)
+		if not objects then return fail(c.id, "street piece " .. edge .. ": " .. oerr .. ": nothing sent") end
+		local going = {}
+		for _, s in ipairs(stations) do going[s.id] = true end
+		local kept, seen = {}, {}
+		for _, o in ipairs(objects) do
+			if going[o[1]] then
+				local kind = objectKind(o[2])
+				if kind ~= "STOP_LEFT" and kind ~= "STOP_RIGHT" then
+					return fail(c.id, string.format("%d is an edge object of street piece %d of kind %s, not a stop: " ..
+						"nothing sent", o[1], edge, kind))
+				end
+				seen[o[1]] = kind
+			else
+				kept[#kept + 1] = o
+			end
+		end
+		for _, s in ipairs(stations) do
+			if not seen[s.id] then
+				return fail(c.id, string.format("station %d is not among the edge objects of street piece %d (the " ..
+					"engine names that piece for it): nothing sent", s.id, edge))
+			end
+			s.side = seen[s.id] == "STOP_LEFT" and "left" or "right"
+			s.edge = nil
+		end
+		-- a line that still stops there (lineSystem.getLineStopsForStation: {{line, stop index}})
+		local used = {}
+		for _, s in ipairs(stations) do
+			local okL, stops = pcall(function() return api.engine.system.lineSystem.getLineStopsForStation(s.id) end)
+			if not okL then
+				return fail(c.id, "the lines stopping at station " .. s.id .. " could not be read: " .. tostring(stops) ..
+					": nothing sent")
+			end
+			for _, ls in ipairs(core.toList(stops)) do
+				local line = tonumber(try(function() return ls[1] end))
+				used[#used + 1] = string.format("line %s (%s) at station %d", tostring(line),
+					tostring(line and nameOf(line) or "?"), s.id)
+			end
+		end
+		if #used > 0 then
+			return fail(c.id, "lines still stop there (" .. table.concat(used, "; ") .. "): take the stop off the " ..
+				"lines (or the lines away) first: nothing sent")
+		end
+		local n0 = tonumber(try(function() return base.node0 end))
+		local n1 = tonumber(try(function() return base.node1 end))
+		local gid = found.group
+		if found.asked == "station" then
+			local g = tonumber(try(function() return api.engine.system.stationGroupSystem.getStationGroup(id) end))
+			gid = (g and g >= 0) and g or nil
+		end
+		local out = { ok = true, entity = id, stations = core.array(stations), testSave = r.testSave, coop = r.coop,
+			edge = { id = edge, node0 = n0, node1 = n1, objectsBefore = #objects, objectsAfter = #kept },
+			note = NOTE_STOP }
+		if gid then
+			local sg = comp(gid, "STATION_GROUP")
+			local all = sg and ids(core.field(sg, "stations")) or {}
+			out.group = { id = gid, name = nameOf(gid), stations = core.array(all) }
+			-- (a stop asked alone whose group has others: they stay, and so does the group)
+			if found.asked == "station" and #all > 1 then
+				out.groupKept = true
+			end
+		end
+		if r.dryRun and not r.engineCheck then
+			out.dryRun, out.sent, out.checked = true, false, false
+			return answer(c.id, out)
+		end
+		-- the piece again: its BASE_EDGE cloned (every field kept), its objects without the stops; the record's
+		-- getters may hand out copies, so every level is written back and read again
+		local okS, seg = pcall(function()
+			local s = newRecord("SegmentAndEntity")
+			s.entity = -1
+			-- (SegmentAndEntity.type, type.d.tl: 0 street, 1 track; a tram track is a street's lane)
+			s.type = 0
+			s.comp = base:clone()
+			local cc = s.comp
+			cc.objects = kept
+			s.comp = cc
+			local street = comp(edge, "BASE_EDGE_STREET")
+			if street ~= nil then s.streetEdge = street end
+			local po = comp(edge, "PLAYER_OWNED")
+			if po ~= nil then s.playerOwned = po end
+			return s
+		end)
+		if not okS then return fail(c.id, "street piece " .. edge .. " could not be laid again (" .. tostring(seg) .. "): nothing sent") end
+		local back = edgeObjects(seg.comp)
+		if not back or #back ~= #kept then
+			return fail(c.id, "the new piece's objects do not read back as written (" ..
+				tostring(back and #back or "unread") .. " of " .. #kept .. "): nothing sent")
+		end
+		-- the set-ups at its ends that name it: the same set-up, the piece's id -1 in its place
+		local cfgAdd, cfgRemove = {}, {}
+		for _, n in ipairs(n0 == n1 and { n0 } or { n0, n1 }) do
+			local okC, cfg = pcall(function() return api.engine.getComponent(n, CT().BASE_NODE_CONFIG) end)
+			if not okC then
+				return fail(c.id, "the junction set-up of node " .. tostring(n) .. " could not be read: " .. tostring(cfg) ..
+					": nothing sent")
+			end
+			if cfg ~= nil then
+				local okR, conns, walks, changed = pcall(function()
+					local cs, ws, ch = core.toList(cfg.laneConnections), {}, false
+					for i, lc in ipairs(cs) do
+						if lc.segment0 == edge then lc.segment0 = -1; ch = true end
+						if lc.segment1 == edge then lc.segment1 = -1; ch = true end
+						cs[i] = lc
+					end
+					for i, w in ipairs(core.toList(cfg.crosswalks)) do
+						if w == edge then ws[i] = -1; ch = true else ws[i] = w end
+					end
+					return cs, ws, ch
+				end)
+				if not okR then
+					return fail(c.id, "the junction set-up of node " .. n .. " could not be read: " .. tostring(conns) ..
+						": nothing sent")
+				end
+				if changed then
+					local okE, entry = pcall(function()
+						local en = newRecord("BaseNodeLaneConnectionAndEntity")
+						en.entity = n
+						en.comp = cfg
+						local cc = en.comp
+						cc.laneConnections = conns
+						cc.crosswalks = walks
+						en.comp = cc
+						return en
+					end)
+					if not okE then
+						return fail(c.id, "the junction set-up of node " .. n .. " could not be remade: " .. tostring(entry) ..
+							": nothing sent")
+					end
+					-- (read again: a connection still naming the old piece would name one that is gone)
+					local okB, bad = pcall(function()
+						local got = core.toList(entry.comp.laneConnections)
+						if #got ~= #conns then return #got .. " of " .. #conns .. " connections" end
+						for _, lc in ipairs(got) do
+							if lc.segment0 == edge or lc.segment1 == edge then return "a connection names the old piece" end
+						end
+					end)
+					if not okB or bad then
+						return fail(c.id, "the junction set-up of node " .. n .. " does not read back as written (" ..
+							tostring(okB and bad or bad) .. "): nothing sent")
+					end
+					cfgAdd[#cfgAdd + 1] = entry
+					cfgRemove[#cfgRemove + 1] = n
+				end
+			end
+		end
+		local okP, sp = pcall(function()
+			local s = api.type.SimpleProposal.new()
+			local gone = {}
+			for i, st in ipairs(stations) do gone[i] = st.id end
+			s.streetProposal.edgesToRemove = { edge }
+			s.streetProposal.edgesToAdd = { seg }
+			s.streetProposal.edgeObjectsToRemove = gone
+			if #cfgAdd > 0 then
+				s.streetProposal.nodeConfigsToAdd = cfgAdd
+				s.streetProposal.nodeConfigsToRemove = cfgRemove
+			end
+			return s
+		end)
+		if not okP then return fail(c.id, "the proposal could not be made: " .. tostring(sp) .. ": nothing sent") end
+		out.nodeConfigs = core.array(cfgRemove)
+		if r.dryRun then
+			-- (engineCheck: asked of the engine alone, never sent)
+			out.dryRun, out.sent = true, false
+			-- (both forms, as road's: the proposal alone is the one known to work on the GUI thread; the stricter
+			-- verdict is taken and a disagreement said)
+			local v, form, both = engineCheck(sp, false, false, false)
+			if not v then
+				out.checked, out.engineCheck = false, "not available: " .. tostring(form)
+				return answer(c.id, out)
+			end
+			for k, val in pairs(v) do out[k] = val end
+			out.checked, out.engineCheck = true, "makeProposalData (" .. form .. ")"
+			contextsInto(out, both)
+			local no = refuses(v)
+			out.verdict = no and "refused" or ((v.warnings ~= nil and #v.warnings > 0) and "buildable with warnings" or "buildable")
+			if no then
+				out.ok = false
+				out.error = "the engine would refuse it: " .. dryReason(v) .. " (dry run: nothing sent)"
+				return answer(c.id, out, "error")
+			end
+			return answer(c.id, out)
+		end
+		local gone = {}
+		for i, st in ipairs(stations) do gone[i] = st.id end
+		local job = { id = c.id, kind = "stop", out = out, started = appTime(), before = balance(), stations = gone,
+			node0 = n0, node1 = n1 }
+		out.sent = true
+		-- (a Context that knocks nothing down: the piece is laid where it was)
+		api.cmd.sendCommand(api.cmd.makeWorldBuildProposalCmd(sp, context(false, false, false), false, true),
+			function(data, success, entities)
+				local okV, cerr = pcall(function()
+					local v = verdict(try(function() return data.resultProposalData end), "resultProposalData")
+					job.result = { success = success == true, verdict = v, entities = ids(entities) }
+				end)
+				if not okV then job.result = { success = success == true, verdict = { callbackError = tostring(cerr) }, entities = {} } end
+			end)
+		jobs[#jobs + 1] = job
+	end
+
+	-- the stations read back: which still stand (entityExists; one that does not read is taken as standing)
+	local function stopsStanding(job)
+		local left = {}
+		for _, st in ipairs(job.stations) do
+			if try(function() return api.engine.entityExists(st) end) ~= false then left[#left + 1] = st end
+		end
+		return left
+	end
+
+	-- the street piece between the old one's nodes now (the new piece), or nil
+	local function pieceBetween(n0, n1)
+		if not (n0 and n1) then return nil end
+		local other = setOf(streetSegmentsAt(n1) or {})
+		for _, e in ipairs(streetSegmentsAt(n0) or {}) do
+			if other[e] then return e end
+		end
+	end
+
+	-- a stop result: the stations read back (removed, standing) and the new piece; the engine's success with a
+	-- station still standing is an error. -> true when it answered
+	finishStop = function(job, out, res)
+		local left = stopsStanding(job)
+		out.standing = core.array(left)
+		out.removed = res.success and #left == 0
+		local piece = pieceBetween(job.node0, job.node1)
+		if piece then
+			local base = comp(piece, "BASE_EDGE")
+			local objs = base and edgeObjects(base)
+			out.edgeAfter = { id = piece, objects = objs and #objs or nil }
+		elseif res.success then
+			out.warning = "no street piece reads between nodes " .. tostring(job.node0) .. " and " ..
+				tostring(job.node1) .. " now (look at it: road --inspect-node)"
+		end
+		if res.success and #left > 0 then
+			local s = {}
+			for i, st in ipairs(left) do s[i] = tostring(st) end
+			out.ok = false
+			out.error = "the engine said done, but stations " .. table.concat(s, ", ") .. " still stand"
+			say("build stop (command " .. job.id .. "): " .. out.error, 1)
+			answer(job.id, out, "error")
+			return true
+		end
+	end
+
+	-- no callback in RESULT_SEC: the stations are read again; all gone is taken as done
+	stopLost = function(job, why)
+		local left = stopsStanding(job)
+		if #left == 0 then
+			job.result = { success = true, verdict = {}, entities = {} }
+			job.out.why = why .. "; the stations are gone"
+			return finish(job)
+		end
+		local s = {}
+		for i, st in ipairs(left) do s[i] = tostring(st) end
+		return fail(job.id, why .. "; stations " .. table.concat(s, ", ") .. " still stand (look at it)")
 	end
 
 	function B.handle(c)

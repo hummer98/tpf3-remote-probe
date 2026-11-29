@@ -1966,7 +1966,7 @@ function M.installBuild(g, spec)
 		-- streetProposal: a record of its own, reached through the proposal (its lists assigned whole, as above)
 		return record({ constructionsToAdd = {}, constructionsToRemove = {}, old2new = {},
 			streetProposal = record({ nodesToAdd = {}, edgesToAdd = {}, nodesToRemove = {}, edgesToRemove = {},
-				nodeConfigsToAdd = {}, nodeConfigsToRemove = {} }) })
+				edgeObjectsToAdd = {}, edgeObjectsToRemove = {}, nodeConfigsToAdd = {}, nodeConfigsToRemove = {} }) })
 	end, ConstructionEntity = { new = function()
 		return record({ fileName = "", params = {}, transf = {}, name = "", playerEntity = -1, autoFillSlots = false })
 	end } }
@@ -2190,6 +2190,43 @@ function M.installBuild(g, spec)
 	g.lightPref, g.lightCmds = {}, {}
 	for id in pairs(g.nodes) do g.lightPref[id] = lights[id] and TLP.YES or TLP.AUTO end
 	for id, k in pairs((spec.roads or {}).lightPrefs or {}) do g.lightPref[id] = TLP[k] end
+	-- road stops (stop --remove): spec.stops = { [station] = { edge, side = "LEFT" / "RIGHT", name } }: a station that
+	-- is an edge object of a street piece (BASE_EDGE objects { station, EdgeObjectType.STOP_LEFT / STOP_RIGHT });
+	-- spec.signals = { [entity] = edge }: a SIGNAL on a piece; spec.stopGroups = { [group] = { stations, name } };
+	-- spec.stopLines = { [station] = { { line, stop index } } } (getLineStopsForStation); spec.conStations = { ids }:
+	-- stations of a construction (on no street: getEdgeForEdgeObject -1). The engine's ways, as far as they are
+	-- known or guessed: a piece's BASE_EDGE has clone() (engine.d.tl BaseEdge); edgeObjectsToRemove with no piece
+	-- removed is taken and changes nothing (mod-keeper, probe-bhp19-1, 2026-11-29, in a game); with a piece removed,
+	-- each of its objects must be either on a piece added (kept) or in edgeObjectsToRemove, and nothing else may be
+	-- named (type.d.tl: edgesToAdd's references "must match the content of edgeObjectsToRemove"; the assertions
+	-- are a guess); a set-up left naming a removed piece is an assertion (a guess). Applied, the removed piece is
+	-- gone, the new one carries the kept objects, the stops removed are gone and leave their groups (an empty
+	-- group goes too, a guess). g.stops, g.stopGroups: the state
+	api.type.enum.EdgeObjectType = api.type.enum.EdgeObjectType or { STOP_LEFT = 0, STOP_RIGHT = 1, SIGNAL = 2 }
+	local EOT = api.type.enum.EdgeObjectType
+	CT.BASE_EDGE_STREET = CT.BASE_EDGE_STREET or "BASE_EDGE_STREET"
+	CT.STATION_GROUP, CT.PLAYER_OWNED = CT.STATION_GROUP or "STATION_GROUP", CT.PLAYER_OWNED or "PLAYER_OWNED"
+	g.stops, g.stopGroups, g.signals = {}, {}, {}
+	local conStations = {}
+	for _, st in ipairs(spec.conStations or {}) do conStations[st] = true end
+	for st, sd in pairs(spec.stops or {}) do
+		g.stops[st] = { edge = sd.edge }
+		names[st] = sd.name
+		local ed = g.edges[sd.edge]
+		ed.objects = ed.objects or {}
+		table.insert(ed.objects, { st, sd.side == "RIGHT" and EOT.STOP_RIGHT or EOT.STOP_LEFT })
+	end
+	for sig, e in pairs(spec.signals or {}) do
+		g.signals[sig] = true
+		g.edges[e].objects = g.edges[e].objects or {}
+		table.insert(g.edges[e].objects, { sig, EOT.SIGNAL })
+	end
+	for _, ed in pairs(g.edges) do if ed.objects then table.sort(ed.objects, function(a, b) return a[1] < b[1] end) end end
+	for gid, sg in pairs(spec.stopGroups or {}) do
+		g.stopGroups[gid] = { stations = copy(sg.stations) }
+		names[gid] = sg.name
+	end
+	local stopLines = spec.stopLines or {}
 	-- (over a street system installed before, Track Connector's fake: its nodes and lookups are kept)
 	local oldStreets = api.engine.system.streetSystem or {}
 	local streetSystem = {}
@@ -2222,7 +2259,9 @@ function M.installBuild(g, spec)
 	-- (the road network's nodes and pieces and the constructions exist, as entityExists says)
 	local existsBefore = api.engine.entityExists
 	api.engine.entityExists = function(e)
-		if g.nodes[e] or g.edges[e] or g.built[e] then return true end
+		if g.nodes[e] or g.edges[e] or g.built[e] or g.stops[e] or g.stopGroups[e] or g.signals[e] or conStations[e] then
+			return true
+		end
 		return existsBefore and existsBefore(e) or false
 	end
 	api.engine.system.streetConnectorSystem = api.engine.system.streetConnectorSystem or {}
@@ -2233,6 +2272,33 @@ function M.installBuild(g, spec)
 		if g.edges[e] then return -1 end
 		if conForEdge then return conForEdge(e) end
 		crash("getConstructionEntityForEdge: no edge " .. tostring(e))
+	end
+	-- the piece a stop (or a signal) stands on; -1 for another entity (a construction's station, a node); a missing
+	-- entity is an assertion (a guess)
+	streetSystem.getEdgeForEdgeObject = function(e)
+		if g.stops[e] then return g.stops[e].edge end
+		for id, ed in pairs(g.edges) do
+			for _, o in ipairs(ed.objects or {}) do if o[1] == e then return id end end
+		end
+		if not api.engine.entityExists(e) then crash("getEdgeForEdgeObject: no entity " .. tostring(e)) end
+		return -1
+	end
+	api.engine.system.stationGroupSystem = api.engine.system.stationGroupSystem or {}
+	local sgs = api.engine.system.stationGroupSystem
+	local groupBefore = sgs.getStationGroup
+	sgs.getStationGroup = function(st)
+		for gid, sg in pairs(g.stopGroups) do
+			for _, x in ipairs(sg.stations) do if x == st then return gid end end
+		end
+		if groupBefore then return groupBefore(st) end
+		return -1
+	end
+	api.engine.system.lineSystem = api.engine.system.lineSystem or {}
+	local lineStopsBefore = api.engine.system.lineSystem.getLineStopsForStation
+	api.engine.system.lineSystem.getLineStopsForStation = function(st)
+		if g.stops[st] or conStations[st] then return copy(stopLines[st] or {}) end
+		if lineStopsBefore then return lineStopsBefore(st) end
+		crash("getLineStopsForStation: no station " .. tostring(st))
 	end
 	if spec.noNodeOwner then
 		scs.getConstructionEntityForNode = nil
@@ -2292,6 +2358,52 @@ function M.installBuild(g, spec)
 		for i = 1, idCount do
 			if not idsSeen[-i] then crash("street proposal: new entity ids are not -1 .. -" .. idCount .. " (no " .. -i .. ")") end
 		end
+		-- pieces removed (stop --remove: one laid again without its stops), and their edge objects: each kept on a
+		-- piece added or in edgeObjectsToRemove, exactly one of them; nothing else named (a guess at the engine's
+		-- assertions). edgeObjectsToRemove with no piece removed: taken, nothing goes (as measured in a game)
+		local removedEdges, onRemoved = {}, {}
+		for _, e in ipairs(street.edgesToRemove or {}) do
+			if not g.edges[e] then crash("edgesToRemove: no piece " .. tostring(e)) end
+			if removedEdges[e] then crash("edgesToRemove: piece " .. tostring(e) .. " twice") end
+			removedEdges[e] = true
+			for _, o in ipairs(g.edges[e].objects or {}) do onRemoved[o[1]] = true end
+		end
+		if next(removedEdges) then
+			local keptObj, goneObj = {}, {}
+			for _, ne in ipairs(street.edgesToAdd or {}) do
+				for _, o in ipairs(ne.comp.objects or {}) do
+					if keptObj[o[1]] then crash("street proposal: edge object " .. tostring(o[1]) .. " on two pieces") end
+					keptObj[o[1]] = true
+				end
+			end
+			for _, o in ipairs(street.edgeObjectsToRemove or {}) do goneObj[o] = true end
+			for o in pairs(onRemoved) do
+				if (keptObj[o] or false) == (goneObj[o] or false) then
+					crash("street proposal: edge object " .. tostring(o) .. " of a removed piece " ..
+						(keptObj[o] and "both kept and removed" or "neither kept nor removed"))
+				end
+			end
+			for o in pairs(keptObj) do
+				if not onRemoved[o] then crash("street proposal: edge object " .. tostring(o) .. " is on no removed piece") end
+			end
+			for o in pairs(goneObj) do
+				if not onRemoved[o] then crash("edgeObjectsToRemove: " .. tostring(o) .. " is on no removed piece") end
+			end
+			-- a set-up kept at a node that still names a removed piece (not given again in nodeConfigsToAdd)
+			local remade = {}
+			for _, nc in ipairs(street.nodeConfigsToAdd or {}) do remade[nc.entity] = true end
+			for e in pairs(removedEdges) do
+				for _, n in ipairs({ g.edges[e].node0, g.edges[e].node1 }) do
+					if not remade[n] then
+						for _, lc in ipairs(g.nodeConns[n] or {}) do
+							if lc.segment0 == e or lc.segment1 == e then
+								crash("node " .. tostring(n) .. ": its set-up names removed piece " .. tostring(e))
+							end
+						end
+					end
+				end
+			end
+		end
 		for _, n in ipairs(street.nodesToAdd or {}) do
 			local q = n.comp.position
 			-- (two new nodes on one point: refused as a new node on an old one, a guess at the engine's)
@@ -2329,7 +2441,7 @@ function M.installBuild(g, spec)
 			adding[n] = true
 			for _, lc in ipairs((nc.comp or {}).laneConnections or {}) do
 				for _, sl in ipairs({ { lc.segment0, lc.lane0 }, { lc.segment1, lc.lane1 } }) do
-					local seg = newEdges[sl[1]] or g.edges[sl[1]]
+					local seg = newEdges[sl[1]] or (not removedEdges[sl[1]] and g.edges[sl[1]]) or nil
 					if not seg or not (seg.node0 == n or seg.node1 == n) then
 						crash("lane connection at node " .. tostring(n) .. ": piece " .. tostring(sl[1]) .. " is not there")
 					end
@@ -2696,8 +2808,19 @@ function M.installBuild(g, spec)
 			for _, n in ipairs(g.built[e].nodeIds or {}) do g.nodes[n], g.conNode[n], g.frozenNode[n] = nil, nil, nil end
 			g.built[e], names[e] = nil, nil
 		end
-		-- a street proposal: new nodes, then the pieces between them
+		-- a street proposal: pieces removed (their stops in edgeObjectsToRemove gone, out of their groups), new
+		-- nodes, then the pieces between them
 		local street = getmetatable(getmetatable(cmd.proposal).store.streetProposal).store
+		if #(street.edgesToRemove or {}) > 0 then
+			for _, e in ipairs(street.edgesToRemove) do g.edges[e] = nil end
+			for _, o in ipairs(street.edgeObjectsToRemove or {}) do
+				g.stops[o], g.signals[o], names[o] = nil, nil, nil
+				for gid, sg in pairs(g.stopGroups) do
+					for i = #sg.stations, 1, -1 do if sg.stations[i] == o then table.remove(sg.stations, i) end end
+					if #sg.stations == 0 then g.stopGroups[gid], names[gid] = nil, nil end
+				end
+			end
+		end
 		local idOf = {}
 		for _, n in ipairs(street.nodesToAdd or {}) do
 			g.nextEntity = g.nextEntity + 1
@@ -2714,6 +2837,14 @@ function M.installBuild(g, spec)
 				roadTemplate = c.roadTemplate, roadType = c.roadType == 1 and "TRACK" or "STREET", player = e.playerOwned and e.playerOwned.player,
 				laneConfigs = copy(c.laneConfigs), tangent0 = copy(c.tangent0), tangent1 = copy(c.tangent1),
 				distance = c.distance }
+			-- (a piece laid again keeps its objects; its stops now name it; its street data's tram track)
+			if c.objects and #c.objects > 0 then
+				g.edges[g.nextEntity].objects = copy(c.objects)
+				for _, o in ipairs(c.objects) do if g.stops[o[1]] then g.stops[o[1]].edge = g.nextEntity end end
+			end
+			if type(e.streetEdge) == "table" and e.streetEdge.tramTrackType then
+				g.edges[g.nextEntity].tram = e.streetEdge.tramTrackType
+			end
 			-- (a bridge keeps its edge type and index, as the engine's BASE_EDGE; a plain piece as before)
 			if c.type ~= api.type.enum.BaseEdgeType.NORMAL then
 				g.edges[g.nextEntity].type, g.edges[g.nextEntity].typeIndex = c.type, c.typeIndex
@@ -2860,8 +2991,28 @@ function M.installBuild(g, spec)
 			local be = copy(g.edges[e])
 			be.laneConfigs = be.laneConfigs or townLanes()
 			be.roadType = (not spec.edgeRoadTypeUnread) and api.type.enum.RoadType[g.edges[e].roadType or "STREET"] or nil
+			be.objects = be.objects or {}
+			be.tram, be.player = nil, nil
+			-- (BaseEdge.clone, engine.d.tl: every field; the fake's pieces name no positions, so the clone puts them
+			-- at its nodes, as the engine's own pieces have them)
+			be.clone = function(self)
+				local c = {}
+				for k, v in pairs(self) do if k ~= "clone" then c[k] = copy(v) end end
+				c.position0 = c.position0 or copy(g.nodes[c.node0])
+				c.position1 = c.position1 or copy(g.nodes[c.node1])
+				c.type = c.type or api.type.enum.BaseEdgeType.NORMAL
+				c.typeIndex = c.typeIndex or -1
+				g.edgeClones = (g.edgeClones or 0) + 1
+				return c
+			end
 			return be
 		end
+		if kind == "BASE_EDGE_STREET" and g.edges[e] and g.edges[e].roadType ~= "TRACK" then
+			return { streetType = 0, hasBus = false, tramTrackType = g.edges[e].tram or 0 }
+		end
+		if kind == "PLAYER_OWNED" and g.edges[e] and g.edges[e].player then return { player = g.edges[e].player } end
+		if kind == "STATION_GROUP" and g.stopGroups[e] then return { stations = copy(g.stopGroups[e].stations) } end
+		if kind == "STATION_GROUP" and (g.stops[e] or g.edges[e] or g.nodes[e]) then return nil end
 		if kind == "BASE_NODE" and g.nodes[e] then return { position = copy(g.nodes[e]) } end
 		if kind == "BASE_NODE_CONFIG" and g.nodes[e] then
 			g.nodeConfigReads = (g.nodeConfigReads or 0) + 1

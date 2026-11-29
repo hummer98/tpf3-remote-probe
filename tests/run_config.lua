@@ -37,6 +37,9 @@ return function(t)
 		ok, err = c.lightsOffRequest({ node = 5, _testSave = "shot-1" })
 		eq(ok, nil); truthy(err:find("test saves only"), err)
 		truthy(c.lightsOffRequest({ node = 5, _testSave = "shot-1", _testSaveRules = { prefixes = { "shot-" } } }))
+		ok, err = c.stopRemoveRequest({ entity = 5, dryRun = true, _testSave = "shot-1" })
+		eq(ok, nil); truthy(err:find("test saves only"), err)
+		truthy(c.stopRemoveRequest({ entity = 5, _testSave = "shot-1", _testSaveRules = { prefixes = { "shot-" } } }))
 		local ops = { { field = "runningCosts", scale = 2 } }
 		eq(c.runningCostsArgs({ model = "bus", ops = ops, _testSave = "shot-1" }, true), nil)
 		local w = c.runningCostsArgs({ model = "bus", ops = ops, _testSave = "shot-1",
@@ -123,6 +126,8 @@ return function(t)
 		truthy(c.roadRequest({ from = "0,0", to = "30,0", ignoreErrors = true, _testSave = test, _testSaveRules = rules }))
 		eq(c.lightsOffRequest({ node = 5, _testSave = user, _testSaveRules = rules }), nil)
 		truthy(c.lightsOffRequest({ node = 5, _testSave = test, _testSaveRules = rules }))
+		eq(c.stopRemoveRequest({ entity = 5, _testSave = user, _testSaveRules = rules }), nil)
+		truthy(c.stopRemoveRequest({ entity = 5, _testSave = test, _testSaveRules = rules }))
 		local ops = { { field = "runningCosts", scale = 2 } }
 		eq(c.runningCostsArgs({ model = "bus", ops = ops, _testSave = user, _testSaveRules = rules }, true), nil)
 		eq(c.evalArgs({ code = "1", _testSave = user, _testSaveRules = rules }, true), nil)

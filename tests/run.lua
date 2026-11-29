@@ -10702,6 +10702,245 @@ test("lights --off: no callback in time: the node read again, NO there taken as 
 	truthy(not g.crashed, g.crashed)
 end)
 
+-- stop --remove (stopRemove, 2026-11-29): a road stop taken off its street. Its stations in edgeObjectsToRemove
+-- alone changed nothing in a game (mod-keeper, probe-bhp19-1), so the piece is removed and laid again (its BASE_EDGE
+-- cloned) without them. A street of two pieces 9600 (9500 -> 9501) and 9601 (9501 -> 9502), joined at 9501; a
+-- two-sided stop on 9600: stations 9700 (left) and 9701 (right) in group 9800; a signal 9702 on 9601
+local function stopWorld(extra)
+	local spec = { roads = { nodes = { [9500] = { x = 0, y = 0, z = 0 }, [9501] = { x = 100, y = 0, z = 0 },
+		[9502] = { x = 200, y = 0, z = 0 } },
+		edges = { [9600] = { node0 = 9500, node1 = 9501, roadTemplate = TOWN_OLD },
+			[9601] = { node0 = 9501, node1 = 9502, roadTemplate = TOWN_OLD } },
+		conns = { [9501] = { { segment0 = 9600, lane0 = 2, segment1 = 9601, lane1 = 2 },
+			{ segment0 = 9601, lane0 = 1, segment1 = 9600, lane1 = 1 } } } },
+		height = function() return 0 end,
+		stops = { [9700] = { edge = 9600, side = "LEFT", name = "Elm Street" },
+			[9701] = { edge = 9600, side = "RIGHT", name = "Elm Street" } },
+		stopGroups = { [9800] = { stations = { 9700, 9701 }, name = "Elm Street" } },
+		signals = { [9702] = 9601 } }
+	for k, v in pairs(extra or {}) do spec[k] = v end
+	return roadWorld(spec)
+end
+local function stopRun(g, id, argsLua, n)
+	send(g, id, "stopRemove", argsLua)
+	frames(g, n or FIRST + 20)
+	return final(g, id)
+end
+
+test("core.stopRemoveRequest: entity, dryRun, engineCheck, a test save's name (a second fence); bad values refused", function()
+	truthy(core.COMMANDS.stopRemove and core.CHANGES_GAME.stopRemove and not core.MENU_COMMANDS.stopRemove)
+	local r = core.stopRemoveRequest({ entity = 9800, _testSave = "probe-x" })
+	eq(r.entity, 9800); eq(r.dryRun, false); eq(r.engineCheck, false); eq(r.testSave, "probe-x")
+	r = core.stopRemoveRequest({ entity = 0, dryRun = true, engineCheck = true, _testSave = "3-probe" })
+	eq(r.entity, 0); eq(r.dryRun, true); eq(r.engineCheck, true)
+	for _, bad in ipairs({
+		{ { _testSave = "probe-x" }, "entity must be" }, { { entity = -1, _testSave = "probe-x" }, "entity must be" },
+		{ { entity = 1.5, _testSave = "probe-x" }, "entity must be" }, { { entity = "a", _testSave = "probe-x" }, "entity must be" },
+		{ { entity = 2 ^ 40, _testSave = "probe-x" }, "entity must be" },
+		{ { entity = 1, dryRun = "yes", _testSave = "probe-x" }, "dryRun must be" },
+		{ { entity = 1, dryRun = true, engineCheck = 1, _testSave = "probe-x" }, "engineCheck must be" },
+		{ { entity = 1, engineCheck = true, _testSave = "probe-x" }, "engineCheck goes with dryRun" },
+		{ { entity = 1, _testSave = "aom-eu-1900" }, "test saves only" },
+		{ { entity = 1, dryRun = true, _testSave = "aom-eu-1900" }, "test saves only" },
+		{ { entity = 1 }, "test saves only" },
+	}) do
+		local no, why = core.stopRemoveRequest(bad[1])
+		eq(no, nil, bad[2]); truthy(tostring(why):find(bad[2], 1, true), tostring(why) .. " / " .. bad[2])
+	end
+	eq(core.stopRemoveRequest({ entity = 1, _testSave = "aom-eu-1900", _coop = "alice" }).coop, "alice", "coop lets it through")
+end)
+
+test("stop --remove: a station group's dry run names its stations, the piece and the group, and sends nothing", function()
+	local g = stopWorld()
+	local a, n = stopRun(g, 1700, '{ entity = 9800, dryRun = true, _testSave = "probe-x" }')
+	eq(n, 1); truthy(a.ok, a.error)
+	eq(a.dryRun, true); eq(a.sent, false); eq(a.checked, false); eq(a.entity, 9800)
+	eq(#a.stations, 2); eq(a.stations[1].id, 9700); eq(a.stations[1].side, "left"); eq(a.stations[1].name, "Elm Street")
+	eq(a.stations[2].id, 9701); eq(a.stations[2].side, "right")
+	eq(a.edge.id, 9600); eq(a.edge.node0, 9500); eq(a.edge.node1, 9501); eq(a.edge.objectsBefore, 2); eq(a.edge.objectsAfter, 0)
+	eq(a.group.id, 9800); eq(a.group.name, "Elm Street"); eq(#a.group.stations, 2); eq(a.groupKept, nil)
+	eq(a.testSave, "probe-x"); truthy(a.note:find("not checked in a game", 1, true))
+	eq(#g.buildCmds, 0); eq(g.proposalDataCalls, 0); eq(g.edgeClones, nil, "nothing made")
+	truthy(g.stops[9700] and g.stops[9701] and g.edges[9600], "all still there")
+	truthy(not g.crashed, g.crashed)
+end)
+
+test("stop --remove: a group's stops off their piece, laid again; its set-ups at 9501 name the new piece; the signal kept", function()
+	local g = stopWorld()
+	local bal = g.balance
+	local a, n = stopRun(g, 1701, '{ entity = 9800, _testSave = "probe-x" }')
+	eq(n, 1); truthy(a.ok, a.error)
+	eq(a.sent, true); eq(a.removed, true); eq(#a.standing, 0)
+	eq(g.stops[9700], nil); eq(g.stops[9701], nil); eq(g.stopGroups[9800], nil, "the emptied group goes")
+	eq(g.edges[9600], nil, "the old piece is gone")
+	local new = a.edgeAfter.id
+	truthy(g.edges[new], "the new piece"); eq(a.edgeAfter.objects, 0)
+	eq(g.edges[new].node0, 9500); eq(g.edges[new].node1, 9501)
+	eq(g.edgeClones, 1, "its BASE_EDGE cloned")
+	-- what was sent: removed 9600, one piece added (entity -1), the stations in edgeObjectsToRemove
+	local cmd = g.buildCmds[1]
+	eq(cmd.context.gatherBuildings, false); eq(cmd.ignoreErrors, false)
+	eq(g.streetCmds[1].entity, -1); eq(#g.streetCmds[1].comp.objects, 0)
+	-- 9501's set-up: the old piece's connections now on the new one, the other piece's kept
+	local conns = g.nodeConns[9501]
+	eq(#conns, 2)
+	for _, lc in ipairs(conns) do
+		truthy(lc.segment0 ~= 9600 and lc.segment1 ~= 9600, "no connection names the removed piece")
+	end
+	eq(conns[1].segment0, new); eq(conns[1].segment1, 9601); eq(conns[2].segment1, new)
+	eq(a.nodeConfigs[1], 9501, "only 9501 named it (9500 has no connection to it)")
+	-- the signal on the other piece untouched; a road joins at the stop's old piece's end again
+	eq(g.signals[9702], true); eq(g.edges[9601].objects[1][1], 9702)
+	truthy(a.spent ~= nil and g.balance == bal - a.spent)
+	truthy(not g.crashed, g.crashed)
+end)
+
+test("stop --remove: one station of a two-sided stop: it goes, its partner stays on the new piece and in the group", function()
+	local g = stopWorld()
+	local d = stopRun(g, 1702, '{ entity = 9700, dryRun = true, _testSave = "probe-x" }')
+	truthy(d.ok, d.error); eq(#d.stations, 1); eq(d.stations[1].id, 9700); eq(d.group.id, 9800); eq(d.groupKept, true)
+	eq(d.edge.objectsAfter, 1)
+	local a = stopRun(g, 1703, '{ entity = 9700, _testSave = "probe-x" }')
+	truthy(a.ok, a.error); eq(a.removed, true)
+	eq(g.stops[9700], nil); truthy(g.stops[9701], "the other side stays")
+	eq(g.stops[9701].edge, a.edgeAfter.id, "on the new piece"); eq(a.edgeAfter.objects, 1)
+	eq(#g.stopGroups[9800].stations, 1); eq(g.stopGroups[9800].stations[1], 9701)
+	-- and that one next: the group goes with it
+	a = stopRun(g, 1704, '{ entity = 9701, _testSave = "probe-x" }')
+	truthy(a.ok, a.error); eq(g.stops[9701], nil); eq(g.stopGroups[9800], nil)
+	truthy(not g.crashed, g.crashed)
+end)
+
+test("stop --remove: the stops in edgeObjectsToRemove alone change nothing (as in the game); half a proposal crashes", function()
+	-- the fake keeps the measured way: what mod-keeper sent (no piece removed) is taken and nothing goes
+	local g = stopWorld()
+	local sp = api.type.SimpleProposal.new()
+	sp.streetProposal.edgeObjectsToRemove = { 9700, 9701 }
+	local okS = false
+	api.cmd.sendCommand(api.cmd.makeWorldBuildProposalCmd(sp, nil, false, true), function(_, s) okS = s end)
+	frames(g, 5)
+	truthy(not g.crashed, g.crashed); eq(okS, true, "taken"); truthy(g.stops[9700] and g.stops[9701], "and nothing gone")
+	-- the piece removed but a stop neither kept nor removed: the fake's assertion (a guess at the engine's)
+	g = stopWorld()
+	sp = api.type.SimpleProposal.new()
+	sp.streetProposal.edgesToRemove = { 9600 }
+	sp.streetProposal.edgeObjectsToRemove = { 9700 }
+	pcall(function()
+		api.cmd.sendCommand(api.cmd.makeWorldBuildProposalCmd(sp, nil, false, true), function() end)
+		frames(g, 5)
+	end)
+	truthy(g.crashed and g.crashed:find("neither kept nor removed", 1, true), tostring(g.crashed))
+end)
+
+test("stop --remove: refused before sending: no id, not a stop, a signal, a group off streets, used by a line, a construction's piece", function()
+	local g = stopWorld({ stopLines = { [9701] = { { 4242, 3 } } } })
+	g.names = g.names or {}
+	for i, case in ipairs({
+		{ "{ entity = 123456, _testSave = 'probe-x' }", "123456 is no entity" },
+		{ "{ entity = 9501, _testSave = 'probe-x' }", "9501 is neither a road stop" },
+		{ "{ entity = 9600, _testSave = 'probe-x' }", "9600 is neither a road stop" },
+		{ "{ entity = 9702, _testSave = 'probe-x' }", "of kind SIGNAL, not a stop" },
+		{ "{ entity = 9800, _testSave = 'probe-x' }", "lines still stop there (line 4242" },
+		{ "{ entity = 9800, dryRun = true, _testSave = 'probe-x' }", "at station 9701" },
+		{ "{ _testSave = 'probe-x' }", "entity must be" },
+		{ "{ entity = 9800, _testSave = 'aom-eu-1900' }", "test saves only" },
+	}) do
+		local a, n = stopRun(g, 1710 + i, case[1])
+		eq(n, 1); eq(a.ok, false, case[2]); truthy(tostring(a.error):find(case[2], 1, true), tostring(a.error) .. " / " .. case[2])
+		-- (the request's own checks say what to give; the rest, that nothing went)
+		truthy(case[2] == "entity must be" or tostring(a.error):find("nothing sent", 1, true), a.error)
+	end
+	eq(#g.buildCmds, 0); eq(g.proposalDataCalls, 0); eq(g.edgeClones, nil)
+	truthy(g.stops[9700] and g.stops[9701] and g.edges[9600], "all still there")
+	-- a group whose station is a construction's (on no street); an empty group; stops on two pieces
+	g = stopWorld({ conStations = { 9750 }, stopGroups = { [9801] = { stations = { 9750 } }, [9802] = { stations = {} },
+		[9803] = { stations = { 9700, 9703 } } },
+		stops = { [9700] = { edge = 9600, side = "LEFT" }, [9703] = { edge = 9601, side = "RIGHT" } } })
+	local a = stopRun(g, 1720, "{ entity = 9801, _testSave = 'probe-x' }")
+	eq(a.ok, false); truthy(a.error:find("station 9750 of station group 9801 stands on no street", 1, true), a.error)
+	a = stopRun(g, 1721, "{ entity = 9802, _testSave = 'probe-x' }")
+	eq(a.ok, false); truthy(a.error:find("station group 9802 has no stations", 1, true), a.error)
+	a = stopRun(g, 1722, "{ entity = 9803, _testSave = 'probe-x' }")
+	eq(a.ok, false); truthy(a.error:find("stand on 2 street pieces (piece 9600: 9700; piece 9601: 9703)", 1, true), a.error)
+	-- a construction's piece
+	g = stopWorld()
+	local conForEdge = api.engine.system.streetConnectorSystem.getConstructionEntityForEdge
+	api.engine.system.streetConnectorSystem.getConstructionEntityForEdge = function(e)
+		if e == 9600 then return 7777 end
+		return conForEdge(e)
+	end
+	a = stopRun(g, 1723, "{ entity = 9800, _testSave = 'probe-x' }")
+	eq(a.ok, false); truthy(a.error:find("street piece 9600 is construction 7777's", 1, true), a.error)
+	eq(#g.buildCmds, 0)
+	truthy(not g.crashed, g.crashed)
+end)
+
+test("stop --remove: a stop in no station group (no group in the answer); a construction's station asked alone", function()
+	local g = stopWorld({ stopGroups = {}, conStations = { 9750 } })
+	local a = stopRun(g, 1760, '{ entity = 9700, dryRun = true, _testSave = "probe-x" }')
+	truthy(a.ok, a.error); eq(a.group, nil); eq(a.groupKept, nil); eq(a.stations[1].id, 9700); eq(a.stations[1].side, "left")
+	a = stopRun(g, 1761, '{ entity = 9700, _testSave = "probe-x" }')
+	truthy(a.ok, a.error); eq(a.removed, true); eq(g.stops[9700], nil); truthy(g.stops[9701], "the other side stays")
+	a = stopRun(g, 1762, "{ entity = 9750, _testSave = 'probe-x' }")
+	eq(a.ok, false); truthy(a.error:find("9750 is neither a road stop", 1, true) and a.error:find("build --remove", 1, true), a.error)
+	truthy(not g.crashed, g.crashed)
+end)
+
+test("stop --remove --dry-run --engine-check: asked of makeProposalData, never sent; a refusal is an error", function()
+	local g = stopWorld()
+	local a = stopRun(g, 1730, '{ entity = 9800, dryRun = true, engineCheck = true, _testSave = "probe-x" }')
+	truthy(a.ok, a.error); eq(a.checked, true); eq(a.verdict, "buildable")
+	eq(a.engineCheck, "makeProposalData (SimpleProposal, Context)")
+	-- (both forms asked, as road's: the proposal alone is the one known to work on the GUI thread)
+	eq(a.sent, false); eq(g.proposalDataCalls, 2); eq(#g.buildCmds, 0)
+	eq(a.engineContexts.own.verdict, "buildable"); eq(a.engineContexts.build.verdict, "buildable"); eq(a.contextsDisagree, nil)
+	eq(a.nodeConfigs[1], 9501)
+	truthy(g.stops[9700] and g.edges[9600], "nothing changed")
+	-- an engine that takes the proposal alone only: still answered, from that form
+	g = stopWorld({ proposalDataOneArg = true })
+	a = stopRun(g, 1732, '{ entity = 9800, dryRun = true, engineCheck = true, _testSave = "probe-x" }')
+	truthy(a.ok, a.error); eq(a.checked, true); eq(a.engineCheck, "makeProposalData (SimpleProposal)")
+	eq(a.verdict, "buildable"); eq(#g.buildCmds, 0)
+	-- an engine that takes neither: not checked, said so, nothing sent
+	g = stopWorld({ noSimpleProposalData = true })
+	a = stopRun(g, 1733, '{ entity = 9800, dryRun = true, engineCheck = true, _testSave = "probe-x" }')
+	truthy(a.ok, a.error); eq(a.checked, false)
+	truthy(a.engineCheck:find("not available", 1, true), a.engineCheck); eq(#g.buildCmds, 0)
+	-- something in the piece's way: refused by the engine, still nothing sent
+	g = stopWorld({ blocked = function(x) if x == 50 then return 4444 end end })
+	local n
+	a, n = stopRun(g, 1731, '{ entity = 9800, dryRun = true, engineCheck = true, _testSave = "probe-x" }')
+	eq(n, 1); eq(a.ok, false); eq(a.verdict, "refused")
+	truthy(a.error:find("the engine would refuse it", 1, true) and a.error:find("nothing sent", 1, true), a.error)
+	eq(#g.buildCmds, 0)
+	truthy(not g.crashed, g.crashed)
+end)
+
+test("stop --remove: the engine refuses it: an error, the stops still stand", function()
+	local g = stopWorld({ blocked = function(x) if x == 50 then return 4444 end end })
+	local a, n = stopRun(g, 1740, '{ entity = 9800, _testSave = "probe-x" }')
+	eq(n, 1); eq(a.ok, false); eq(a.sent, true); eq(a.removed, false); eq(#a.standing, 2)
+	truthy(g.stops[9700] and g.stops[9701] and g.edges[9600], "nothing changed")
+	truthy(not g.crashed, g.crashed)
+end)
+
+test("stop --remove: no callback in time: the stations read again; gone is done, standing an error", function()
+	local g = stopWorld({ lostCallback = true })
+	send(g, 1750, "stopRemove", '{ entity = 9800, _testSave = "probe-x" }')
+	frames(g, FIRST + 20)
+	eq(final(g, 1750), nil, "no answer yet")
+	frames(g, 200, 0.2)
+	local a, n = final(g, 1750)
+	eq(n, 1); truthy(a.ok, a.error); truthy(a.why:find("the stations are gone", 1, true), a.why)
+	g = stopWorld({ lostCallback = true, blocked = function(x) if x == 50 then return 4444 end end })
+	send(g, 1751, "stopRemove", '{ entity = 9800, _testSave = "probe-x" }')
+	frames(g, FIRST + 20)
+	frames(g, 200, 0.2)
+	a, n = final(g, 1751)
+	eq(n, 1); eq(a.ok, false); truthy(a.error:find("stations 9700, 9701 still stand", 1, true), a.error)
+	truthy(not g.crashed, g.crashed)
+end)
+
 -- 2026-11-23 in a game: a road's dead end (node 7311, one piece) that a growing town's road joined afterwards was
 -- refused three times ("no road piece was found at node 7311"): the octree's 1 m circle around it met nothing.
 -- The pieces now come from the street system: the node with two pieces is joined as a junction

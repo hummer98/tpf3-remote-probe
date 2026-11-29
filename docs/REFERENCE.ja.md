@@ -82,7 +82,7 @@ python3 tools/tf3ctl.py status
 どのコマンドも JSON のオブジェクトを 1 つ出力します。終了コード: 0 成功、1 ゲームがエラーを返した、2 応答なし・
 ツールのエラー・読めない設定ファイル (「設定ファイル」)、3 ゲームが今いる場所では答えられない (メニュー、ロード中、probe のないメインメニュー、終了、Fatal Error の
 ダイアログを開いたまま落ちている。`gameState` が示す)、4 断った (何も送っていない): 動いているゲームはこの `--owner` のものではない (「ゲームを変えるのは起動した owner だけ」)、
-試験用セーブかを確認する命令 (`road --ignore-errors`・`lights --off`・`running-costs` の書き込み・`eval --write`) を別のセーブに
+試験用セーブかを確認する命令 (`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み・`eval --write`) を別のセーブに
 送ろうとした、設定ファイルで入れていない命令 (「設定ファイル」)、札が `reads` でない命令への `mod ... --read-only`
 (`"refused": "not-read-only"`)。
 
@@ -662,6 +662,7 @@ python3 tools/tf3ctl.py road --from 2564,2400,110 --to 2636,2400,110 --snap 1 --
 python3 tools/tf3ctl.py road --from-node 4077 [--from 1504.5,-300] --to 1620,-300 [--dry-run]   # node 4077 につなぐ
 python3 tools/tf3ctl.py road --inspect-node 4077     # 読むだけ: 1つの node について road が読むもの
 python3 tools/tf3ctl.py lights --node 4077 --off [--dry-run]   # 試験用のセーブだけ (tf3ctl が確認します): 交差点の信号を外す
+python3 tools/tf3ctl.py stop --remove 31660 [--dry-run [--engine-check]]   # 試験用のセーブだけ (tf3ctl が確認します): 停留所を外す (`stop --remove` の節)
 python3 tools/tf3ctl.py lanes --edge 9010            # 読むだけ: edge の車線 (「道路の車線」を参照)
 python3 tools/tf3ctl.py strips --edge 9010           # 読むだけ: 線路が入っている parallel strip (「並んだ線路の帯」を参照)
 ```
@@ -876,6 +877,21 @@ python3 tools/tf3ctl.py strips --edge 9010           # 読むだけ: 線路が�
   車庫の口では 2026-11-26 に確認した: 受け付け、ターミナルを通る路線をバスが走った。以前の版のように設定をそのまま残すと、
   ターミナルの口のつながりは空のままだった。伐採場の内側の端は断る)、guiUpdate で makeProposalData が Overpass Builder のツールと同じように答えるか、コールバックの entity に何が入るか、node が本当に octree に無いか、新しい道路が横切る町の道路が
   どうなるか (proposal に交差の node は入れていない: エンジンが足すか、断るか、重ねるか)。
+
+### 道路の停留所を外す (`stop --remove`: 試験用のセーブだけ)
+
+```
+python3 tools/tf3ctl.py stop --remove 31660 --dry-run                  # 読むだけ: 何を外すか
+python3 tools/tf3ctl.py stop --remove 31660 --dry-run --engine-check   # エンジンに聞く (ゲームを変える側)
+python3 tools/tf3ctl.py stop --remove 28303                            # 両側の停留所の片方だけ
+```
+
+- 道路の停留所 (バス停・トラム停: 道路の区間の edge object として立つ駅、`STOP_LEFT` / `STOP_RIGHT`) を道路から外します。`ID` は駅の entity か、station group の entity (group の駅を全部外します。両側の停留所は駅 2 つの group です)。group にほかの駅がある駅を 1 つだけ指したときは、その駅だけを外し、残りと group は残ります (`groupKept: true`)。
+- `edgeObjectsToRemove` だけで送らない理由: エンジンは受け取りますが、何も消えません (駅と group が残った。ゲームで 2026-11-29)。`SimpleStreetProposal` (type.d.tl) は、道路を消して足し直すことで変え、足す区間の object は `edgeObjectsToRemove` の中身と合っていなければなりません。そこで区間を消して、元のまま敷き直します (`BASE_EDGE` を clone: 車線・トラムの線路・テンプレート・形はそのまま。`BASE_EDGE_STREET` と `PLAYER_OWNED` も引き継ぐ)。object からは停留所だけを抜き (同じ区間の信号は残す)、駅を `edgeObjectsToRemove` に入れ、両端の交差点の設定でその区間を名指ししているものを、新しい区間 (-1) に置き換えて作り直します。送り方は `makeWorldBuildProposalCmd(proposal, Context (何も壊さない、エラーを無視しない), false, true)`。
+- **試験用のセーブだけ、またはこの owner の coop の間だけ**: tf3ctl は `lights --off` と同じ決まりで断ります (exit 4、`"refused": "stop"`、何も送らない)。dry run も同じです (外すものは読み込んでいるセーブのもののため)。MOD もセーブの名前をもう一度確認します。何も付けない `--dry-run` は読むだけです (owner の検査なし)。`--engine-check` (`--dry-run` と一緒にだけ) はエンジンに聞き (`makeProposalData`)、`road --engine-check` と同じく owner の検査を通ります。
+- 送る前に断るもの: 無い entity、停留所 (`getEdgeForEdgeObject` が区間を返さない) でも station group でもないもの (node・区間・車両)、信号など停留所でない edge object、駅の無い station group、駅の建造物の駅 (`build --remove` で消す)、2 つ以上の区間にまたがる停留所 (1 つずつ外す)、建造物の区間、路線がまだ止まる駅 (先に路線からその停留所を外すか、路線を消す)、書いたとおりに読み戻せない一覧 (区間の object、設定のつながり)。
+- 答え: `entity`、`stations` (それぞれ `id`・`name`・`side` `left` / `right`)、`group` (`id`・`name`・`stations`。駅に group が無いときは無し)、`groupKept`、`edge` (`id`・`node0`・`node1`・`objectsBefore`・`objectsAfter`)、`nodeConfigs` (設定を作り直す node。何も付けない dry run には無し)、`testSave` / `coop`、`note`。`--dry-run`: `dryRun`・`sent: false`・`checked`。`--engine-check` を付けると `verdict` (`buildable`・`buildable with warnings`・`refused`。`refused` なら `ok: false`) と、エンジンのエラーと警告も。送ったとき: `sent`、そのあと `removed` (エンジンが済んだと言い、駅が全部消えた。`entityExists` で読み戻す)、`standing` (まだある駅)、`edgeAfter` (いま元の 2 つの node の間にある区間: `id`・`objects`)。済んだのに駅が残っていればエラーです。
+- **ゲームではまだ確認していません** (2026-11-29 に書いた): エンジンが敷き直した区間を受け取って停留所が消えるか (区間の id は変わる)、区間が両端でつながったままか。`edge.node0` / `node1` に `road --inspect-node` で見てください。
 
 ### 座標で線路を引く (`track`)
 
@@ -1933,7 +1949,7 @@ tf3ctl.py --owner bob coop end
 ```
 
 - `coop start` は、この owner が起動したゲームか、人が Steam から起動したゲーム (動いているゲームの記録が無い。記録は owner の無い、共同作業の印だけの形になる) に付けます。ほかの owner のゲームには付けません。ほかのクライアントの印が効いている間も付けません (`--other-owner-ok` でも同じ)。同じ owner がもう一度打つと延長です。`--reason` は必須 (1〜200 字)、`--minutes` は 1〜10080 (7 日)。延長しても、印の変更の回数は引き継ぎます。
-- 効いている間、この owner は下の少しを除く全部の命令を送れます (2026-11-26 から。セーブが残っていれば、ゲーム中の変更はそれ以上守らない): 読む命令、`camera`、`window` (`--close-all` も)、`event`、`build`、`road`、`tool`、`buy`、`line`、`terrain`、`town`、`speed`、`run`、`pause`、`calendar-speed`、ほかの MOD の命令 (`mod`。`modChange` で送るもの) など。`--user-asked` は要りません。試験用のセーブ向けの命令 (`road --ignore-errors`・`lights --off`・`running-costs` の書き込み・`eval --write`) も、ユーザーのセーブで通ります (`eval --write` は `--user-asked` を付けたときだけ。`eval` の節): tf3ctl が `_coop` (coop の owner) を送り、MOD はそれを試験用のセーブの名前の代わりに受けます。MOD は空白でない `_coop` をそのまま信じます (起動の記録を読めないため): tf3ctl は手で書いた `_coop` を捨て、自分の coop の検査を通ったときだけ付け直すので、検査は tf3ctl の側です。ゲームスクリプトの側の形 (`running-costs --where script`、`eval --gs`) は、これまでどおり試験用のセーブだけです: probe の設定 `gameScript` が要り、`launch` / `load` はそれを試験用のセーブにしか付けないため。`speed`・`run`・`pause`・`calendar-speed` の `--user-asked` は (古い台本のために) 受け付けますが、何も変えません。効くのは、人のセーブを読み込んでいるときの `save` と `eval --write` だけです。
+- 効いている間、この owner は下の少しを除く全部の命令を送れます (2026-11-26 から。セーブが残っていれば、ゲーム中の変更はそれ以上守らない): 読む命令、`camera`、`window` (`--close-all` も)、`event`、`build`、`road`、`tool`、`buy`、`line`、`terrain`、`town`、`speed`、`run`、`pause`、`calendar-speed`、ほかの MOD の命令 (`mod`。`modChange` で送るもの) など。`--user-asked` は要りません。試験用のセーブ向けの命令 (`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み・`eval --write`) も、ユーザーのセーブで通ります (`eval --write` は `--user-asked` を付けたときだけ。`eval` の節): tf3ctl が `_coop` (coop の owner) を送り、MOD はそれを試験用のセーブの名前の代わりに受けます。MOD は空白でない `_coop` をそのまま信じます (起動の記録を読めないため): tf3ctl は手で書いた `_coop` を捨て、自分の coop の検査を通ったときだけ付け直すので、検査は tf3ctl の側です。ゲームスクリプトの側の形 (`running-costs --where script`、`eval --gs`) は、これまでどおり試験用のセーブだけです: probe の設定 `gameScript` が要り、`launch` / `load` はそれを試験用のセーブにしか付けないため。`speed`・`run`・`pause`・`calendar-speed` の `--user-asked` は (古い台本のために) 受け付けますが、何も変えません。効くのは、人のセーブを読み込んでいるときの `save` と `eval --write` だけです。
   MOD の命令 (と `event`) が何をするかは、その MOD 次第です。下の拒否は tf3ctl 自身の命令に効くもので、保存する MOD の命令は止めません。
 - `save` は試験用のセーブの名前にだけ (`testSavePrefixes`。`testSaveDigitFirst` なら数字 1 文字で始まる名前 `3-probe` も。`userSaves` の名前は除く)。ほかの名前には、`--user-asked` でも保存しません。人のセーブ (その形でない名前、新しいゲーム、分からない) が読み込まれているときは、新しい試験用の名前への保存にも `--user-asked` が要ります。
 - ユーザーがするもので断ります: `quit` (`--kill` も、`restart` の中の quit も)、`load`、`newgame`。ほかに `modhub validate` / `publish` (メインメニューだけのもので、共有のゲームの用ではない)。終了コード 4、`"refused": "coop"`、何も送りません。文に理由が出ます。
@@ -1978,7 +1994,7 @@ tf3ctl.py --owner bob coop end
 |---|---|---|
 | `ownerCheck` | `false` | ゲームを変える命令は、その `--owner` が起動したゲームにだけ届く (下記) |
 | `coop` | `false` | `coop start` / `end` と `launch --coop`。切れていると断ります (終了コード 4、`"refused": "config"`)。`ownerCheck` が true であることが要ります。`coop` だけを入れたファイルは、読めないファイルとして扱います |
-| `testSavePrefixes` | `["probe-"]` | 試験用セーブとみなす名前の前置き。`road --ignore-errors`・`lights --off`・`running-costs` の書き込み・`eval --write` の検査のほか、coop の間に `save` が書ける名前、`--param hummer_remote_probe:gameScript=2` を付けて読み込めるセーブ、coop の命令を人のゲームへの変更として数えるかにも効きます |
+| `testSavePrefixes` | `["probe-"]` | 試験用セーブとみなす名前の前置き。`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み・`eval --write` の検査のほか、coop の間に `save` が書ける名前、`--param hummer_remote_probe:gameScript=2` を付けて読み込めるセーブ、coop の命令を人のゲームへの変更として数えるかにも効きます |
 | `testSaveDigitFirst` | `false` | 数字 1 文字で始まる名前 (`3-probe`) も試験用セーブにする |
 | `userSaves` | `[]` | 人のセーブの名前の一覧 (名前全体で照らし、ASCII の大文字小文字は区別しない。`.sav` は付けても付けなくてもよい)。`testSavePrefixes` の前置きや数字の規則に当たっても試験用セーブにしません (`aom-ops-` の下の `["aom-ops-hard-2-unlock"]` など)。上の検査はどれも人のセーブとして扱います。tf3ctl は規則と一緒にこの一覧を MOD に送り、MOD の側でも確認します (古い tf3ctl は送らないので、MOD の側では一覧なしになります)。`save` は coop の中でも外でもこの名前に書きません: この名前への `save`、名前なしの `save` で読み込み中のセーブがこの名前か分からないときは断ります (終了コード 4、`"refused": "user-save"`、何も送らない。`--other-owner-ok`・`--user-asked` でも同じ)。MOD の側でも断ります |
 | `pointer` | `false` | `pointer` 命令 |
@@ -1995,9 +2011,9 @@ MOD はこのファイルを読めないので、試験用セーブの名前と 
 それで確認します (送られなければ `probe-` だけ、modhub のフォルダはなし)。
 
 **デバッグ命令**は、プレイヤーにはできない形でゲームを変えます: `stock set`・`steps`・`money`・`town develop` /
-`size` / `connect`・`company init`・`running-costs` の書き込み・`lights --off`・`road --ignore-errors`・
+`size` / `connect`・`company init`・`running-costs` の書き込み・`lights --off`・`stop --remove`・`road --ignore-errors`・
 `eval --write`。どれも試験用のセーブ向けですが、読み込んだセーブの名前 (`testSavePrefixes`。`userSaves` の名前は除く) を確認するのは
-`road --ignore-errors`・`lights --off`・`running-costs` の書き込み と `eval --write` の 4 つだけです (この owner の coop の
+`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み と `eval --write` の 5 つだけです (この owner の coop の
 間は、人のセーブでも通ります)。ほかは、デバッグのツールとしてどのセーブにも届きます (owner の
 検査はふつうどおり)。答え (dry run を除く) に `saveNote` が付きます: セーブの中身が変わり、保存すると変更が残ります
 (`running-costs` は、その起動の間の車両の型。`eval --write` は、コードがしたこと)。

@@ -8357,6 +8357,82 @@ class LightsTest(_ForceBase):
         self.assertEqual(got, [("lightsOff", {"node": 9000, "dryRun": True}, tf3ctl.BUILD_TIMEOUT_SEC)])
 
 
+class StopRemoveTest(_ForceBase):
+    """stop --remove ID (2026-11-29): a road stop (or a station group's stops) taken off its street (stopRemove),
+    only on a test save or in this owner's coop, its dry runs too (what it would take off is the loaded save's); a
+    plain dry run only reads, --engine-check asks the engine, so that one asks for the game as road's does."""
+
+    def sa(self, *a):
+        return tf3ctl.stop_args(self.p.parse_args(["stop"] + list(a)))
+
+    def test_args(self):
+        self.assertEqual(self.sa("--remove", "31660"), {"entity": 31660})
+        self.assertEqual(self.sa("--remove", "0", "--dry-run"), {"entity": 0, "dryRun": True})
+        self.assertEqual(self.sa("--remove", "28303", "--dry-run", "--engine-check"),
+                         {"entity": 28303, "dryRun": True, "engineCheck": True})
+        for bad, why in ((["--remove", "-1"], "0 or more"), (["--remove", "5", "--engine-check"], "goes with --dry-run")):
+            with self.assertRaises(tf3ctl.ToolError, msg=bad) as cm:
+                self.sa(*bad)
+            self.assertIn(why, str(cm.exception))
+        with contextlib.redirect_stderr(io.StringIO()):
+            for bad in ([], ["--remove"], ["--remove", "x"], ["--remove", "1.5"], ["--remove", ""]):
+                with self.assertRaises(SystemExit, msg=bad):
+                    self.p.parse_args(["stop"] + bad)
+
+    def test_changes_the_game_but_a_plain_dry_run(self):
+        self.assertTrue(tf3ctl.changes_game("stopRemove", {"entity": 1}))
+        self.assertFalse(tf3ctl.changes_game("stopRemove", {"entity": 1, "dryRun": True}), "it only reads")
+        self.assertTrue(tf3ctl.changes_game("stopRemove", {"entity": 1, "dryRun": True, "engineCheck": True}))
+        self.assertEqual(tf3ctl.debug_command("stopRemove", {"entity": 1}), "stop --remove")
+        self.assertEqual(tf3ctl.note_save_change("stopRemove", {"entity": 1}, {"ok": True})["saveNote"], tf3ctl.SAVE_NOTE)
+        self.assertNotIn("saveNote", tf3ctl.note_save_change("stopRemove", {"entity": 1, "dryRun": True}, {"ok": True}))
+        self.assertNotIn("saveNote", tf3ctl.note_save_change("stopRemove", {"entity": 1}, {"ok": False, "error": "x"}))
+
+    def test_on_a_test_save_names_it(self):
+        for save in ("probe-bhp19-1", "3-probe"):
+            self.loaded(save)
+            for extra in ((), ("--dry-run",), ("--dry-run", "--engine-check")):
+                a = self.sent("stopRemove", self.sa("--remove", "31660", *extra))
+                self.assertEqual((a["_testSave"], a["_owner"], a["entity"]), (save, "alice", 31660))
+
+    def test_refused_on_a_persons_save_its_dry_runs_too(self):
+        args = self.sa("--remove", "31660")
+        self.loaded("aom-eu-1900")
+        e = self.refused("stopRemove", args, "'aom-eu-1900' is not a test save's")
+        self.assertEqual(e.refused, "stop")
+        self.assertIsInstance(e, tf3ctl.StopRemoveRefused)
+        self.assertIn("refused 'stop --remove', nothing sent", str(e))
+        self.refused("stopRemove", dict(args, dryRun=True), "is not a test save's")
+        self.refused("stopRemove", dict(args, dryRun=True, engineCheck=True), "is not a test save's")
+        self.loaded("")
+        self.refused("stopRemove", args, "save probe-NAME), then load that")
+        self.loaded(None)
+        self.refused("stopRemove", args, "is not known")
+        self.loaded("aom-eu-1900")
+        self.refused("stopRemove", dict(args, _testSave="probe-x"), "is not a test save's")
+
+    def test_goes_in_my_coop_refused_by_the_owner_check(self):
+        args = self.sa("--remove", "31660")
+        tf3ctl.coop_start(60, "look together")
+        self.loaded("aom-eu-1900")
+        a = self.sent("stopRemove", args)
+        self.assertEqual((a["_testSave"], a["_coop"]), ("aom-eu-1900", "alice"))
+        tf3ctl.coop_end()
+        tf3ctl.OWNER = "bob"
+        self.loaded("probe-x")
+        e = self.refused("stopRemove", args, "not by bob")
+        self.assertNotIsInstance(e, tf3ctl.StopRemoveRefused)
+
+    def test_main_routes_it(self):
+        got = []
+
+        def fake_send(cmd, args=None, **kw):
+            got.append((cmd, args, kw.get("timeout")))
+            return {"ok": True}
+        with unittest.mock.patch.object(tf3ctl, "send", fake_send), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(tf3ctl.main(["--owner", "alice", "stop", "--remove", "31660", "--dry-run"]), 0)
+        self.assertEqual(got, [("stopRemove", {"entity": 31660, "dryRun": True}, tf3ctl.BUILD_TIMEOUT_SEC)])
+
 class _Past(Exception):
     """Raised by a stand-in once a command got past the check a test looks at."""
 

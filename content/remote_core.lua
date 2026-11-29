@@ -1359,7 +1359,7 @@ local function testSaveRulesCopy(rules)
 	for i, x in ipairs(rules.userSaves or {}) do userSaves[i] = x end
 	return { prefixes = prefixes, digitFirst = rules.digitFirst == true, userSaves = userSaves }
 end
--- the test-save-only commands' second fence (road ignoreErrors, lightsOff, runningCostsSet, evalWrite): a test save's
+-- the test-save-only commands' second fence (road ignoreErrors, lightsOff, stopRemove, runningCostsSet, evalWrite): a test save's
 -- name, or coop: the --owner whose coop is on the running game (tf3ctl's _coop, 2026-11-26: in coop these go to the
 -- person's save too; tf3ctl keeps the person's saves by refusing a save to their names). Both are tf3ctl's word:
 -- any non-blank _coop is taken as it comes, since tf3ctl's send drops a _coop written by hand and names it again
@@ -1928,6 +1928,35 @@ function M.lightsOffRequest(args)
 			" is no test save's name): nothing sent"
 	end
 	return { node = n, dryRun = args.dryRun == true, testSave = args._testSave, coop = coopOwner(args._coop) }
+end
+
+-- stop --remove ID (stopRemove, remote_build.lua B.stopRemove): a road stop (bus or tram stop, a station that is
+-- an edge object of a street) taken off its street, or every stop of a station group. Putting the stops in
+-- edgeObjectsToRemove alone is taken by the engine and does nothing (mod-keeper, probe-bhp19-1, 2026-11-29): the
+-- street piece has to be removed and laid again without them (type.d.tl SimpleStreetProposal: edgesToAdd's edge
+-- object references "must match the content of edgeObjectsToRemove"), so the mod builds that proposal. It changes
+-- the game: test saves only, the same second fence as lightsOff. dryRun: what would go (stops, edge, group), not
+-- asked of the engine and not sent; engineCheck: the proposal asked of the engine too (makeProposalData), so it
+-- counts as changing the game, as road --dry-run --engine-check.
+M.COMMANDS.stopRemove = true
+M.CHANGES_GAME.stopRemove = true
+function M.stopRemoveRequest(args)
+	args = type(args) == "table" and args or {}
+	local n = tonumber(args.entity)
+	if n == nil or n ~= math.floor(n) or n < 0 or n > 2 ^ 31 then
+		return nil, "entity must be a stop's or station group's entity id (0 or more)"
+	end
+	if args.dryRun ~= nil and type(args.dryRun) ~= "boolean" then return nil, "dryRun must be true or false" end
+	if args.engineCheck ~= nil and type(args.engineCheck) ~= "boolean" then
+		return nil, "engineCheck must be true or false"
+	end
+	if args.engineCheck == true and args.dryRun ~= true then return nil, "engineCheck goes with dryRun" end
+	if not M.testSaveOrCoop(args._testSave, args._testSaveRules, args._coop) then
+		return nil, "stopRemove is for test saves only (tf3ctl names the loaded save; " .. tostring(args._testSave) ..
+			" is no test save's name): nothing sent"
+	end
+	return { entity = n, dryRun = args.dryRun == true, engineCheck = args.engineCheck == true,
+		testSave = args._testSave, coop = coopOwner(args._coop) }
 end
 
 function M.waterRequest(args)
