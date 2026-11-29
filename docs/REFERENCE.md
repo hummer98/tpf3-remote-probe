@@ -34,7 +34,11 @@ tf3ctl.py  --reads the answer, prints the JSON, removes old files
 file on every load (who it is, the game state, the mod settings), which the tool uses to find the folder and to
 notice a new load. Each probe reads only the command file of its own stamp: a command written while the game
 was still starting (to the last run's stamp) is moved to the new probe's file once its hello appears, when the
-old hello is older than the running game's process (a load in the same game keeps the command where it was sent). If `recordings` does not keep the files, the mod falls back to `keyframes`, then `mod_presets`.
+old hello is older than the running game's process (a load in the same game keeps the command where it was sent).
+Only a game process that was already running when the command was written (the one the owner check saw, with the
+same start time) counts: a command written while no game ran stays where it was, and nothing moves under
+`TF3_ASSUME_RUNNING`. When the command is not taken, tf3ctl withdraws it at both the stamp it was sent to and the
+one it was moved to. If `recordings` does not keep the files, the mod falls back to `keyframes`, then `mod_presets`.
 The file format is described at the top of `content/remote.script.lua`.
 
 A few commands need the GUI's react state (opening windows, firing events, the vehicle store's code path). For those
@@ -2070,7 +2074,7 @@ still let the owner who started the game quit it. A game started by hand from St
 - What: one JSON object, `{"v": 1, "owner": "<owner>", "pid": <the game's pid>, "started_at": <epoch seconds>,
   "cmd": "launch", "purpose": "<text>"}` (`cmd` is `launch` for `restart` too; `started_at` is when the probe
   answered; `purpose` is `--purpose`, `""` without it, and `load` / `newgame --purpose` replace it while the owner
-  stays).
+  stays). A record written from a launch stopped midway (below) also has `"adopted": true`.
 - The coop mark (`coop`, above) adds one key, nothing else changes: `"coop": {"with": "<owner>", "reason": "<text>",
   "since": <epoch seconds>, "until": <epoch seconds>}`, and on a person's save also `"modified": true, "changes":
   <count>`. tf3ctl writes `with` as one name; a reader should take a list too. A game a person started gets a
@@ -2125,15 +2129,19 @@ or `publish`. Nothing is refused without it. It goes into `launched.json` (above
   only the mark it wrote (its `id`), not one written meanwhile by another owner's launch. `deadline` is `at` plus
   that launch's timeout (`--launch-timeout`, 240 s by default, a day at most) plus 60 s. A reader (tf3ctl's `status` shows it
   as `launching`) ignores it after `deadline`, or one from the future; a mark without `deadline` (an older
-  tf3ctl) is stale 180 s after `at`. It also holds `"toolPid"`, the process of the tf3ctl that waits.
+  tf3ctl) is stale 180 s after `at`. It also holds `"toolPid"`, the process of the tf3ctl that waits, and, once
+that tf3ctl sees the game's process, `"gamePid"` and `"gameStart"` (its start time, epoch seconds).
 - A launch stopped midway (its tf3ctl killed while it waited for the main menu) leaves the mark but no
   `launched.json`. The next tf3ctl call (any command, before the owner check) then writes `launched.json` for the
   mark's owner and purpose, with `"adopted": true`, logs the `start` (with `"adopted": true`) and removes the mark,
-  when all of these hold: the mark still counts (before `deadline`), its `toolPid` is no running process started
-  before the mark (a mark without `toolPid` counts as stopped), no record of the running game is there, and
-  exactly one game process started between `at` and `deadline`. So the owner of that launch can send `quit` and the
-  rest without `--other-owner-ok`; another owner is refused as for any launch of someone else. A stale mark, a game
-  started outside that time (from Steam) or several games give no record, and the command is refused as before.
+  when all of these hold: the mark is still there (also after `deadline`), its `toolPid` is no running process
+  started before the mark (a mark without `toolPid` counts as stopped only 180 s after `at`), no record of the
+  running game is there, and its `gamePid` is a running game process with the same start time (`gameStart`, within
+  1 s) whose command line has `--script hummer_remote_probe::/startup.lua`. So the owner of that launch can send
+  `quit` and the rest without `--other-owner-ok`; another owner is refused as for any launch of someone else. A mark
+  without `gamePid` (the tf3ctl was killed before it saw the game), a reused pid, a game without that script (one
+  started from Steam) or a mark replaced meanwhile give no record, and the command is refused as before. There is no
+  adoption on Windows.
 
 ### Sharing the game with the user (`coop`)
 
