@@ -1391,6 +1391,31 @@ function M.isTestSaveName(name, rules)
 	return rules.digitFirst and name:match("^%d") ~= nil and name:match("^%d%d") == nil
 end
 
+-- save: refused (an error text) when its name is one of the userSaves tf3ctl sends in _testSaveRules (a person's
+-- play save; tf3ctl refuses it first, so this is a second fence), or when that list is not a list of names (which
+-- saves it meant to keep is not known). Without rules (an older tf3ctl) or without the list: nil, as before
+function M.saveRefusal(args)
+	if type(args) ~= "table" or type(args._testSaveRules) ~= "table" or args._testSaveRules.userSaves == nil then
+		return nil
+	end
+	local list = args._testSaveRules.userSaves
+	if type(list) ~= "table" then return "userSaves is not a list of names: nothing saved" end
+	for _, u in ipairs(list) do
+		if type(u) ~= "string" or u == "" then return "userSaves is not a list of names: nothing saved" end
+	end
+	if type(args.name) ~= "string" then return nil end
+	local name = args.name:match("^%s*(.-)%s*$")
+	name = (name:match("([^/\\]*)$") or ""):gsub("%.sav$", "")
+	if name == "" then return nil end
+	local key = saveKey(name)
+	for _, u in ipairs(list) do
+		if saveKey(u) == key then
+			return tostring(args.name) .. " is one of userSaves (a person's save): nothing saved"
+		end
+	end
+	return nil
+end
+
 -- ignoreErrors is the road command's only: a command of any other name that carries it is refused before its
 -- handler runs (build, connect and the rest send their proposals with ignoreErrors off, whatever they are given)
 function M.ignoreErrorsMisplaced(cmd, args)

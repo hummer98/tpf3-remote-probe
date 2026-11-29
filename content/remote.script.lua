@@ -1467,6 +1467,8 @@ end
 function handlers.save(c)
 	local name = c.args.name
 	if type(name) ~= "string" or name == "" then return fail(c.id, "give the save's name") end
+	local refusal = core.saveRefusal(c.args)
+	if refusal then return fail(c.id, refusal) end
 	local started = appTime()
 	local existed = saveExists(name)
 	-- skipSetName: the player's default save name stays as it was. The callback tells nothing about success, so the

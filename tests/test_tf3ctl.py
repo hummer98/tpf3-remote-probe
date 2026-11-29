@@ -8807,6 +8807,51 @@ class FencesTest(_ForceBase):
         self.refused("save", {"name": "probe-x"}, "add --user-asked")
         self.refused("evalWrite", {"code": "1"}, "add --user-asked only when the user asked for it")
 
+    def test_user_saves_are_never_saved_to_outside_coop(self):
+        """2026-11-29: a client loaded a team's play save named like a test save and saved over it. Outside coop a
+        save to a userSaves name, or one with no name while such a save (or an unknown one) is loaded, is refused
+        with nothing sent; the mod gets the list to check again."""
+        self.with_user_saves([self.USER_SAVE])
+        self.loaded(self.USER_SAVE)
+        for name in (self.USER_SAVE, "TEAM-Hard-2-Unlock", " team-hard-2-unlock.sav ", "/s/team-hard-2-unlock.sav"):
+            e = self.refused("save", {"name": name}, "one of userSaves")
+            self.assertIsInstance(e, tf3ctl.UserSaveRefused)
+        for asked in (True, False):  # --user-asked and --other-owner-ok do not send it
+            tf3ctl.USER_ASKED = tf3ctl.OTHER_OWNER_OK = asked
+            self.refused("save", {"name": self.USER_SAVE}, "one of userSaves")
+        tf3ctl.USER_ASKED = tf3ctl.OTHER_OWNER_OK = False
+        # no name: the loaded save is one of them, or not known
+        for args in (None, {}, {"name": ""}, {"name": "  "}):
+            self.refused("save", args, "the loaded save 'team-hard-2-unlock' is one of userSaves")
+        for unknown, why in ((None, "no log"), ("", "a new game")):
+            self.loaded(unknown)
+            self.refused("save", {}, "is not known (%s)" % why)
+        # other names as before (also on the listed save loaded), and the mod gets the list
+        self.loaded(self.USER_SAVE)
+        for name in ("team-hard-2", "team-hard-2-unlock-2", "probe-x", "my-own"):
+            a = self.sent("save", {"name": name})
+            self.assertEqual(a["name"], name)
+            self.assertEqual(a["_testSaveRules"]["userSaves"], [self.USER_SAVE])
+        # through main: exit code 4 and the refusal's name, as the other fences
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), \
+                unittest.mock.patch.object(tf3ctl, "write_command", lambda *a: self.fail("sent")):
+            code = tf3ctl.main(["--owner", "alice", "save", self.USER_SAVE])
+        self.assertEqual(code, 4)
+        self.assertEqual(json.loads(out.getvalue())["refused"], "user-save")
+        # without userSaves: a save to that name goes as before
+        use_config(CONFIGURED)
+        self.assertEqual(self.sent("save", {"name": self.USER_SAVE})["_testSaveRules"]["userSaves"], [])
+
+    def test_user_saves_in_coop_keep_the_coop_rule(self):
+        """In coop coop_check decides as before: a listed name is no test save's, a test name goes."""
+        self.with_user_saves([self.USER_SAVE])
+        self.loaded("probe-flat-base")
+        self.coop()
+        e = self.refused("save", {"name": self.USER_SAVE}, "not a test save's name")
+        self.assertIsInstance(e, tf3ctl.CoopRefused)
+        self.assertEqual(self.answer("save", {"name": "team-x"})[0]["name"], "team-x")
+
     def test_configured_owner_check_refuses_other_clients(self):
         for owner in ("bob", None):
             tf3ctl.OWNER = owner

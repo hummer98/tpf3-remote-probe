@@ -1980,7 +1980,7 @@ tf3ctl.py --owner bob coop end
 | `coop` | `false` | `coop start` / `end` と `launch --coop`。切れていると断ります (終了コード 4、`"refused": "config"`)。`ownerCheck` が true であることが要ります。`coop` だけを入れたファイルは、読めないファイルとして扱います |
 | `testSavePrefixes` | `["probe-"]` | 試験用セーブとみなす名前の前置き。`road --ignore-errors`・`lights --off`・`running-costs` の書き込み・`eval --write` の検査のほか、coop の間に `save` が書ける名前、`--param hummer_remote_probe:gameScript=2` を付けて読み込めるセーブ、coop の命令を人のゲームへの変更として数えるかにも効きます |
 | `testSaveDigitFirst` | `false` | 数字 1 文字で始まる名前 (`3-probe`) も試験用セーブにする |
-| `userSaves` | `[]` | 人のセーブの名前の一覧 (名前全体で照らし、ASCII の大文字小文字は区別しない。`.sav` は付けても付けなくてもよい)。`testSavePrefixes` の前置きや数字の規則に当たっても試験用セーブにしません (`aom-ops-` の下の `["aom-ops-hard-2-unlock"]` など)。上の検査はどれも人のセーブとして扱います。tf3ctl は規則と一緒にこの一覧を MOD に送り、MOD の側でも確認します (古い tf3ctl は送らないので、MOD の側では一覧なしになります) |
+| `userSaves` | `[]` | 人のセーブの名前の一覧 (名前全体で照らし、ASCII の大文字小文字は区別しない。`.sav` は付けても付けなくてもよい)。`testSavePrefixes` の前置きや数字の規則に当たっても試験用セーブにしません (`aom-ops-` の下の `["aom-ops-hard-2-unlock"]` など)。上の検査はどれも人のセーブとして扱います。tf3ctl は規則と一緒にこの一覧を MOD に送り、MOD の側でも確認します (古い tf3ctl は送らないので、MOD の側では一覧なしになります)。`save` は coop の中でも外でもこの名前に書きません: この名前への `save`、名前なしの `save` で読み込み中のセーブがこの名前か分からないときは断ります (終了コード 4、`"refused": "user-save"`、何も送らない。`--other-owner-ok`・`--user-asked` でも同じ)。MOD の側でも断ります |
 | `pointer` | `false` | `pointer` 命令 |
 | `eval` | `false` | `eval` 命令 (動いているゲームに Lua のコードを送る。「ゲームの中で Lua を動かす」) |
 | `officialModsByDefault` | `false` | 新しいゲーム (`newgame`、`launch` / `restart --new`) を、入っている公式の MOD (`ug_*`) も入れて始める。`--remove` で 1 つ外せる |

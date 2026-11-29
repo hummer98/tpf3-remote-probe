@@ -1283,6 +1283,41 @@ def loaded_forced_save():
     return name if is_forced_save_name(name) else None
 
 
+class UserSaveRefused(OwnerRefused):
+    """save to one of the configuration's userSaves (a person's play save), or save with no name while one is
+    loaded or the loaded save is not known; nothing was sent. Exit code 4. Neither --other-owner-ok nor --user-asked
+    sends it (coop keeps its own rule: coop_check)."""
+    refused = "user-save"
+
+
+def user_save_check(cmd, args, other=None):
+    """Before save outside this owner's coop: refused (UserSaveRefused, nothing sent) when the name is one of
+    userSaves (a path counts by its file name), or, with no name (the mod would write the loaded save), when the
+    loaded save is one of them or is not known (the strict side, as the test-save checks). A team's play save named
+    like a test save was saved over by a client that loaded it (2026-11-29). In coop coop_check decides: it already
+    writes test saves' names only."""
+    if cmd != "save" or (isinstance(other, dict) and other.get("coop") is not None):
+        return
+    name = (args or {}).get("name")
+    head = "refused 'save', nothing sent: "
+    if isinstance(name, str) and name.strip():
+        base = re.split(r"[/\\]", name.strip())[-1]
+        if base.strip() and is_user_save(base):
+            raise UserSaveRefused(head + "%r is one of userSaves in the configuration file %s: a person's save, "
+                                  "never written by tf3ctl (save under a new name of your own)"
+                                  % (name, CONFIG_INFO["path"]))
+        return
+    loaded = loaded_save()
+    if not isinstance(loaded, str) or not loaded.strip():
+        raise UserSaveRefused(head + "no name given, and which save is loaded is not known (%s), so it may be a "
+                              "person's: give a new name of your own"
+                              % ("a new game" if loaded == "" else "no log"))
+    base = re.split(r"[/\\]", loaded.strip())[-1]
+    if is_user_save(base):
+        raise UserSaveRefused(head + "no name given, and the loaded save %r is one of userSaves (a person's save): "
+                              "give a new name of your own" % loaded)
+
+
 def forced_save_check(cmd, args):
     """Before save: refused (ForcedSaveRefused, nothing sent) when the name is not FORCED_SAVE_PREFIX's and the
     running game carries the force mark, or has a FORCED_SAVE_PREFIX save loaded (its forced state, saved in an
@@ -1614,6 +1649,7 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
     game = {p: process_start(p) for p in running}
     # (road --ignore-errors, running-costs writes, lights --off, eval --write: a test save, or this owner's coop)
     test_save = test_save_checks(cmd, args)
+    user_save_check(cmd, args, other)  # (save: never to a userSaves name; the mod checks it again)
     folder = folder or exchange_dir()
     args = dict(args or {})
     for key in ("_testSave", "_testSaveRules", "_modhub", "_coop", "_userAsked"):
@@ -1627,6 +1663,8 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
             args["_coop"] = OWNER
             if cmd == "evalWrite" and USER_ASKED:
                 args["_userAsked"] = True  # coop_check let it go to a person's save: the mod checks it again
+    if cmd == "save":
+        args["_testSaveRules"] = test_save_rules()  # the mod refuses a userSaves name again
     if cmd in MODHUB_COMMANDS:
         args["_modhub"] = modhub_config()  # the folders the mod's validate and publish take
     if OWNER:
@@ -8075,8 +8113,8 @@ def make_parser():
                                                 "mod.io (not while the game says the upload is Publishing)")
     mpc.add_argument("--yes", action="store_true", help="required: you looked at mod.io")
     v = sub.add_parser("save")
-    v.add_argument("name", help="the save's name; after road --ignore-errors in this run of the game, only "
-                   + FORCED_SAVE_PREFIX + "* names")
+    v.add_argument("name", help="the save's name, never one of userSaves in the configuration file; after road "
+                   "--ignore-errors in this run of the game, only " + FORCED_SAVE_PREFIX + "* names")
     v.add_argument("--user-asked", action="store_true", help="during coop with a person's save loaded: save to a "
                    "new test save's name, only when the user asked for it")
     cp = sub.add_parser("coop", help="share the running game with the user: the --owner client may send any "
