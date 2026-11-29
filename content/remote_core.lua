@@ -1316,17 +1316,13 @@ M.ROAD_LIMITS = { snap = 20, defaultSnap = 5, minLength = 1, maxLength = 2000 }
 -- { prefixes = { "probe-", ... }, digitFirst = true / false, userSaves = { "aom-ops-hard-2-unlock", ... } } (digitFirst:
 -- one digit first, then no digit, "3-probe"; userSaves: a person's saves that are never test saves, whatever their
 -- names start with, matched whole with ASCII case ignored). Without rules, or with prefixes that are not of that form,
--- only TEST_SAVE_DEFAULT's names count. Rules without userSaves (an older tf3ctl's) have none; a userSaves that is not
+-- only TEST_SAVE_DEFAULT's prefixes count (the userSaves sent still do). Rules without userSaves (an older tf3ctl's) have none; a userSaves that is not
 -- a list of names makes no name a test save (the names it meant to keep are not known). A path counts by its file name
 M.TEST_SAVE_DEFAULT = { prefixes = { "probe-" }, digitFirst = false, userSaves = {} }
 local TEST_SAVE_NONE = { prefixes = {}, digitFirst = false, userSaves = {} }
 function M.testSaveRules(rules)
-	if type(rules) ~= "table" or type(rules.prefixes) ~= "table" then return M.TEST_SAVE_DEFAULT end
-	local prefixes = {}
-	for _, p in ipairs(rules.prefixes) do
-		if type(p) ~= "string" or p == "" then return M.TEST_SAVE_DEFAULT end
-		prefixes[#prefixes + 1] = p
-	end
+	if type(rules) ~= "table" then return M.TEST_SAVE_DEFAULT end
+	-- userSaves first: the names a person keeps out still count when the prefixes are not of the form
 	local userSaves = {}
 	if rules.userSaves ~= nil then
 		if type(rules.userSaves) ~= "table" then return TEST_SAVE_NONE end
@@ -1334,6 +1330,15 @@ function M.testSaveRules(rules)
 			if type(u) ~= "string" or u == "" then return TEST_SAVE_NONE end
 			userSaves[#userSaves + 1] = u
 		end
+	end
+	local function default()
+		return { prefixes = M.TEST_SAVE_DEFAULT.prefixes, digitFirst = M.TEST_SAVE_DEFAULT.digitFirst, userSaves = userSaves }
+	end
+	if type(rules.prefixes) ~= "table" then return default() end
+	local prefixes = {}
+	for _, p in ipairs(rules.prefixes) do
+		if type(p) ~= "string" or p == "" then return default() end
+		prefixes[#prefixes + 1] = p
 	end
 	return { prefixes = prefixes, digitFirst = rules.digitFirst == true, userSaves = userSaves }
 end

@@ -6826,6 +6826,25 @@ class CoopTest(unittest.TestCase):
                                              "engineCheck": True})["count"], "the engine's check is not counted")
         self.assertIn("track", tf3ctl.CHANGES_GAME)
 
+    def test_a_userSaves_save_loaded_in_coop_counts_changes_and_is_no_test_save(self):
+        """A listed save (team-* fits a prefix) loaded in coop is the person's: changes are counted, status says so."""
+        use_config(dict(CONFIGURED, userSaves=["team-hard-2-unlock"]))
+        try:
+            self.loaded("team-hard-2-unlock")
+            self.start()
+            self.assertTrue(self.goes("build", {"res": "x"})["count"], "a person's save: counted")
+            self.assertFalse(self.goes("camera", {"set": "1,2,3,4,5"})["count"])
+            self.sent("build", {"res": "x"})
+            self.assertEqual((self.rec()["coop"]["modified"], self.rec()["coop"]["changes"]), (True, 1))
+            note = tf3ctl.coop_note()["coop"]
+            self.assertEqual((note["save"], note["testSave"]), ("team-hard-2-unlock", False))
+            # a near name is still a test save: not counted
+            self.loaded("team-hard-2")
+            self.assertFalse(self.goes("build", {"res": "x"})["count"], "a test save")
+            self.assertTrue(tf3ctl.coop_note()["coop"]["testSave"])
+        finally:
+            use_config(CONFIGURED)
+
     def test_calendar_speed_goes_without_the_user_asked_and_reading_always(self):
         self.loaded("my-own-save")  # a person's save: a change there is counted, the calendar as speed is not
         self.record("alice")

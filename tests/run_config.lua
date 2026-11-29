@@ -75,6 +75,13 @@ return function(t)
 			eq(#c.testSaveRules(old).userSaves, 0)
 		end
 		truthy(c.isTestSaveName("probe-a"), "no rules at all: the default")
+		-- prefixes not of the form: the default prefixes, but the userSaves sent still keep their names out
+		for _, badPrefixes in ipairs({ { "" }, "probe-", { 5 } }) do
+			local r = { prefixes = badPrefixes, userSaves = { "probe-mine" } }
+			eq(c.isTestSaveName("probe-mine", r), false, "kept out")
+			truthy(c.isTestSaveName("probe-a", r), "the default prefix")
+		end
+		eq(c.isTestSaveName("probe-mine", { userSaves = { "probe-mine" } }), false, "no prefixes: kept out")
 		-- a userSaves that is not names: no save is a test save (which ones it meant to keep is not known)
 		for _, bad in ipairs({ "aom-ops-hard-2-unlock", 5, true, { 5 }, { "" }, { "x", false } }) do
 			for _, name in ipairs({ "aom-ops-x", "probe-a", "3-probe" }) do

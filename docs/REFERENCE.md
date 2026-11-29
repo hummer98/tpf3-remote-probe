@@ -863,7 +863,7 @@ python3 tools/tf3ctl.py strips --edge 9010           # read only: the parallel s
   `ignoredErrors: true` (it was sent forced, whether or not there was an error to pass: `unforced.refused` says
   that), `testSave` and `ignoreErrorsNote`; built, it has `edge`, `edges` and `nodes` as any road.
   tf3ctl refuses it (exit 4, `"refused": "ignore-errors"`, nothing sent) unless the loaded save (read from the
-  game's log) has a test save's name (`testSavePrefixes` in the configuration file, `probe-*` by default),
+  game's log) has a test save's name (`testSavePrefixes` in the configuration file, `probe-*` by default; never a `userSaves` name),
   and whenever the running game carries a coop mark that is not this `--owner`'s active one (another client's,
   expired or malformed). In this owner's own coop it goes on any save, the person's too (tf3ctl sends `_coop`, the
   coop's owner, and the mod takes it in place of a test save's name). A new game has no save name
@@ -1968,7 +1968,7 @@ It may be up to 100,000 characters long.
   - A Lua callable table that hides its metatable (`__metatable` set) looks like the engine's and gets the real
     tables for its arguments.
 - **`--write`.** The code runs with every global (`game.interface`, `api.cmd`, ...).
-  - It goes only when a test save is loaded (`testSavePrefixes`: tf3ctl names the loaded save from the game's log
+  - It goes only when a test save is loaded (`testSavePrefixes`, not `userSaves`: tf3ctl names the loaded save from the game's log
     and the mod checks the name again): exit 4, `"refused": "eval"`.
   - During coop it goes from the coop client on any save (since 2026-11-26). On the person's save (a name not of
     a test save's kind, a new game, or unknown) only with `--user-asked`, when the user asked for it: the code runs
@@ -1986,7 +1986,7 @@ It may be up to 100,000 characters long.
   so nothing is replaced there.
 - **`--gs`.** The code goes to the probe's game script as a script event and runs in that state.
   - This needs the mod setting gameScript on: load with `--param hummer_remote_probe:gameScript=2`, which tf3ctl
-    allows on test saves only (`testSavePrefixes`). Without it: an error, nothing run.
+    allows on test saves only (`testSavePrefixes`, not `userSaves`). Without it: an error, nothing run.
   - The answer is written into the probe's script state and read back by the GUI. It stays there for about a
     minute, so a save made then holds it. The answer says so in `gsNote`.
   - The mod waits 15 s for the answer; one `--gs` request at a time. A request sent again is never run twice.
@@ -2255,7 +2255,7 @@ sends the test saves' names and the modhub lists with each command that needs th
 
 **Debug commands** change the game as no player can: `stock set`, `steps`, `money`, `town develop` / `size` /
 `connect`, `company init`, `running-costs` writes, `lights --off`, `road --ignore-errors` and `eval --write`. They
-are meant for test saves, but only four check the loaded save's name (`testSavePrefixes`): `road --ignore-errors`,
+are meant for test saves, but only four check the loaded save's name (`testSavePrefixes`, not `userSaves`): `road --ignore-errors`,
 `lights --off`, `running-costs` writes and `eval --write` (in this owner's coop they go on any save, the
 person's too). The others go to any save, as a debug tool does, with the usual owner check. Their answers (not a
 dry run's) carry `saveNote`: the save's contents changed, and saving keeps the change (`running-costs`: the model,

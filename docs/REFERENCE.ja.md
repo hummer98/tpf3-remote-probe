@@ -795,7 +795,7 @@ python3 tools/tf3ctl.py strips --edge 9010           # 読むだけ: 線路が�
   (`refused`・`verdict`・`critical`・`errors`・`warnings`・`infos`・`collisions`・`collisionEntities`・`hits`)、`unforcedContexts` に
   2つの context、check が critical と言ったときは `unforcedCritical` に注意が入ります。ほかに `ignoreErrors: true`・
   `ignoredErrors: true` (強制で送ったという印。無視する誤りがあったかは `unforced.refused`)・`testSave`・`ignoreErrorsNote` が付き、建てば普通の road と同じく `edge`・`edges`・`nodes` が入ります。
-  読み込まれているセーブ (ゲームのログから読む) が試験用の名前 (設定ファイルの `testSavePrefixes`。初期設定は
+  読み込まれているセーブ (ゲームのログから読む) が試験用の名前 (設定ファイルの `testSavePrefixes`。`userSaves` の名前は除く。初期設定は
   `probe-*`) でないとき、また動いているゲームに、この `--owner` の有効な共同作業 (coop) でない印があるとき (ほかの
   クライアントの印・期限切れ・壊れた印) は、tf3ctl が断ります (終了コード 4、`"refused": "ignore-errors"`、何も送らない)。新しいゲームにはまだセーブの
   名前が無いので、先に試験用の名前で保存し、そのセーブを読み込んでから使ってください。MOD の側でもセーブの名前
@@ -1803,7 +1803,7 @@ python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # すべて
   - 上の一覧に当たらない名前の、書き換える関数は外しません。
   - メタテーブルを隠した (`__metatable` を設定した) Lua の呼べる表は、エンジンのものと見分けられず、引数に本物の表を受け取ります。
 - **`--write`。** コードはすべてのグローバル (`game.interface`、`api.cmd` など) のある環境で動きます。
-  - 試験用のセーブ (`testSavePrefixes`) を読み込んでいるときだけ送ります。tf3ctl がゲームのログから読み込んだ
+  - 試験用のセーブ (`testSavePrefixes`。`userSaves` の名前は除く) を読み込んでいるときだけ送ります。tf3ctl がゲームのログから読み込んだ
     セーブの名前を送り、MOD ももう一度確認します。ほかのセーブでは断ります: 終了コード 4、`"refused": "eval"`。
   - 共同作業 (coop) の間は、coop の相手のクライアントからなら、どのセーブでも送ります (2026-11-26 から)。ただし
     人のセーブ (試験用の形でない名前、新しいゲーム、分からない) では、ユーザーに頼まれたときの `--user-asked` が
@@ -1821,7 +1821,7 @@ python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # すべて
   ゲームスクリプトには `app` が無いので、そちらでは何も置き換えません。
 - **`--gs`。** コードをスクリプトのイベントとしてプローブのゲームスクリプトに送り、その状態で動かします。
   - MOD の設定 gameScript を入にしておく必要があります: `--param hummer_remote_probe:gameScript=2` を付けて
-    読み込みます (tf3ctl が許すのは試験用のセーブだけ、`testSavePrefixes`)。入でなければエラーで、何も動かしません。
+    読み込みます (tf3ctl が許すのは試験用のセーブだけ、`testSavePrefixes`。`userSaves` の名前は除く)。入でなければエラーで、何も動かしません。
   - 答えはプローブのスクリプトの状態に書き、GUI が読み取ります。答えは 1 分ほどそこに残るので、その間に保存すると
     セーブに入ります。答えの `gsNote` にもそう書きます。
   - MOD は答えを 15 秒待ちます。`--gs` は 1 度に 1 つです。同じ依頼が 2 度届いても、2 度は動かしません。
@@ -1996,7 +1996,7 @@ MOD はこのファイルを読めないので、試験用セーブの名前と 
 
 **デバッグ命令**は、プレイヤーにはできない形でゲームを変えます: `stock set`・`steps`・`money`・`town develop` /
 `size` / `connect`・`company init`・`running-costs` の書き込み・`lights --off`・`road --ignore-errors`・
-`eval --write`。どれも試験用のセーブ向けですが、読み込んだセーブの名前 (`testSavePrefixes`) を確認するのは
+`eval --write`。どれも試験用のセーブ向けですが、読み込んだセーブの名前 (`testSavePrefixes`。`userSaves` の名前は除く) を確認するのは
 `road --ignore-errors`・`lights --off`・`running-costs` の書き込み と `eval --write` の 4 つだけです (この owner の coop の
 間は、人のセーブでも通ります)。ほかは、デバッグのツールとしてどのセーブにも届きます (owner の
 検査はふつうどおり)。答え (dry run を除く) に `saveNote` が付きます: セーブの中身が変わり、保存すると変更が残ります
