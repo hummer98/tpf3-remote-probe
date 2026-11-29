@@ -5062,6 +5062,49 @@ class SessionLogTest(unittest.TestCase):
         self.assertTrue(tf3ctl.note_launching_game(started))
         self.assertNotIn("gamePid", json.loads(read(self.launching)), "another tf3ctl's mark is left alone")
 
+    def launch_noting(self, hello_at_first_look):
+        """The real launch_game with Steam, the hello and the menu stood in for: the launching mark it leaves."""
+        tf3ctl.OWNER = "alice"
+        tf3ctl.write_launching("launch", now=time.time())
+        starts = {}
+        menu = {"menu": True}
+        looks = []
+
+        def popen(*a, **kw):  # Steam starts the game: its process is there from now on
+            starts[77] = time.time()
+            self.pids[:] = [77]
+
+        def newest_hello():
+            # what a tf3ctl killed now would leave: the mark as it is before the hello is seen
+            looks.append(json.loads(read(self.launching)))
+            if hello_at_first_look or len(looks) > 1:
+                return (self.x, "hello", time.time())
+            return None
+        tf3ctl.process_start = lambda pid: starts.get(pid)
+        st = {"state": "main_menu", "sinceAge": 0, "text": "main menu"}
+        with unittest.mock.patch.object(tf3ctl.subprocess, "Popen", popen), \
+                unittest.mock.patch.object(tf3ctl, "steam_command", lambda: ["steam"]), \
+                unittest.mock.patch.object(tf3ctl, "keep_last_log", lambda: None), \
+                unittest.mock.patch.object(tf3ctl, "remove_launched", lambda: None), \
+                unittest.mock.patch.object(tf3ctl, "newest_hello", newest_hello), \
+                unittest.mock.patch.object(tf3ctl, "try_read", lambda path: menu), \
+                unittest.mock.patch.object(tf3ctl, "game_state", lambda folder=None: st), \
+                unittest.mock.patch.object(tf3ctl.time, "sleep", lambda s: None), \
+                contextlib.redirect_stderr(io.StringIO()):
+            res = self.saved["launch_game"](timeout=30)
+        self.assertTrue(res["menu"])
+        return json.loads(read(self.launching)), starts[77], looks
+
+    def test_a_launch_writes_the_game_it_saw_into_its_mark(self):
+        # review of d2b6e86: without this wiring no real mark gets a gamePid, and adoption silently never happens
+        for first_look in (False, True):  # the process seen while waiting, or the hello there at the first look
+            rec, began, looks = self.launch_noting(first_look)
+            self.assertEqual((rec["gamePid"], rec["gameStart"]), (77, round(began, 2)), first_look)
+            if not first_look:  # noted while it still waited, so a kill before the hello leaves it adoptable
+                self.assertNotIn("gamePid", looks[0])
+                self.assertEqual(looks[1].get("gamePid"), 77)
+            self.pids[:] = []
+
     def test_the_startup_script_is_read_from_the_command_line(self):
         real = self.saved["game_has_startup_script"]
         proc = tempfile.mkdtemp()
@@ -9020,6 +9063,27 @@ class FollowStampTest(unittest.TestCase):
         seen = []
         self.send_here(lambda folder, cid, stamp=None, game=None: seen.append((folder, stamp, game)))
         self.assertEqual(seen, [(self.d, "1_1", {4242: self.began})])
+
+    def test_the_owner_check_and_the_follow_see_the_same_processes(self):
+        # game_pids read once: a game that appears between the owner check and the write is not followed
+        calls = []
+        checked = []
+
+        def game_pids():
+            calls.append(1)
+            return [4242] if len(calls) == 1 else [4242, 5151]
+        seen = []
+        with unittest.mock.patch.object(tf3ctl, "game_pids", game_pids), \
+                unittest.mock.patch.object(tf3ctl, "wait_pickup",
+                                           lambda folder, cid, stamp=None, game=None: seen.append(game)), \
+                unittest.mock.patch.object(tf3ctl, "check_game_owner",
+                                           lambda cmd, args=None, pids=None: checked.append(pids)), \
+                unittest.mock.patch.object(tf3ctl, "wait_answer", lambda *a, **kw: {"ok": True}), \
+                unittest.mock.patch.object(tf3ctl, "cleanup", lambda folder: None), \
+                unittest.mock.patch.object(tf3ctl, "OWNER", None):
+            tf3ctl.send("info", {}, folder=self.d)
+        self.assertEqual(checked, [[4242]])
+        self.assertEqual(seen, [{4242: self.began}])
 
     def test_a_command_moved_and_then_not_taken_is_withdrawn_where_it_went(self):
         def moved_then_timed_out(folder, cid, stamp=None, game=None):

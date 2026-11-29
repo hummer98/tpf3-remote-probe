@@ -2130,7 +2130,7 @@ or `publish`. Nothing is refused without it. It goes into `launched.json` (above
   that launch's timeout (`--launch-timeout`, 240 s by default, a day at most) plus 60 s. A reader (tf3ctl's `status` shows it
   as `launching`) ignores it after `deadline`, or one from the future; a mark without `deadline` (an older
   tf3ctl) is stale 180 s after `at`. It also holds `"toolPid"`, the process of the tf3ctl that waits, and, once
-that tf3ctl sees the game's process, `"gamePid"` and `"gameStart"` (its start time, epoch seconds).
+  that tf3ctl sees the game's process, `"gamePid"` and `"gameStart"` (its start time, epoch seconds).
 - A launch stopped midway (its tf3ctl killed while it waited for the main menu) leaves the mark but no
   `launched.json`. The next tf3ctl call (any command, before the owner check) then writes `launched.json` for the
   mark's owner and purpose, with `"adopted": true`, logs the `start` (with `"adopted": true`) and removes the mark,
