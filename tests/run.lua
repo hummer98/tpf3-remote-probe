@@ -673,6 +673,21 @@ test("save: saveGame with skipSetName, answered from its callback", function()
 	truthy((answerText(g, 50) or ""):find('"name":"probe%-after"'))
 end)
 
+test("save: a userSaves name is refused in the MOD, other names still saved", function()
+	-- the MOD's own check behind tf3ctl's user_save_check: a person's save is never written
+	local g = newGame({ saves = SAVES })
+	frames(g, 2)
+	local rules = '_testSaveRules = { prefixes = { "aom-ops-" }, digitFirst = true, userSaves = { "aom-ops-hard-2-unlock" } }'
+	send(g, 51, "save", '{ name = " AOM-OPS-HARD-2-UNLOCK.sav ", ' .. rules .. ' }')
+	frames(g, FIRST)
+	eq(#g.saved, 0, "nothing saved")
+	truthy((answerText(g, 51, "error") or ""):find("userSaves"))
+	send(g, 52, "save", '{ name = "aom-ops-hard-2-check", ' .. rules .. ' }')
+	frames(g, 80)
+	eq(#g.saved, 1)
+	eq(g.saved[1].name, "aom-ops-hard-2-check")
+end)
+
 test("a half-written command file is skipped and retried, not fatal", function()
 	local g = newGame({ saves = SAVES })
 	frames(g, 2)

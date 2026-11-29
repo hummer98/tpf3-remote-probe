@@ -8820,6 +8820,11 @@ class FencesTest(_ForceBase):
             tf3ctl.USER_ASKED = tf3ctl.OTHER_OWNER_OK = asked
             self.refused("save", {"name": self.USER_SAVE}, "one of userSaves")
         tf3ctl.USER_ASKED = tf3ctl.OTHER_OWNER_OK = False
+        # another client let through on alice's game by --other-owner-ok: still refused
+        tf3ctl.OWNER, tf3ctl.OTHER_OWNER_OK = "bob", True
+        e = self.refused("save", {"name": self.USER_SAVE}, "one of userSaves")
+        self.assertIsInstance(e, tf3ctl.UserSaveRefused)
+        tf3ctl.OWNER, tf3ctl.OTHER_OWNER_OK = "alice", False
         # no name: the loaded save is one of them, or not known
         for args in (None, {}, {"name": ""}, {"name": "  "}):
             self.refused("save", args, "the loaded save 'team-hard-2-unlock' is one of userSaves")
