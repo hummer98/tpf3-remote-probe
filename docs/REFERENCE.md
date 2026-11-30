@@ -1642,7 +1642,13 @@ python3 tools/tf3ctl.py persons --destination 51          # those with the indus
   had it (`circle`, `edge`, `node`, `terminal`, `target`, `personCapacity`). A circle is flat (a point and a
   radius, no height): round a point by a bridge, or under one, it holds the nodes above and below at any
   radius, 40 m too, so an end from a circle may start on the wrong level (`circleNote` says so on each search
-  with a circle); give the road piece's id as the end to be sure. Per mode in `paths`: `found` (null when an end
+  with a circle); give the road piece's id as the end to be sure. In versions that still took a road piece's
+  id as a circle (before a change on 2026-11-24), 200-300 m circles made an unconnected pair (a ground road and a
+  piece on a pier) `found: true`, `edges: 0`, `sameNode: true`, like connected ones. After that change (a piece's
+  id ends at the piece's own nodes) and the rule that leaves out a wide circle's shared node, with piece ids as
+  the ends that pair was `found: false` and connected pairs (a highway's two carriageways, an upper road joined by
+  a bridge) were `found: true` with 3 `edges` (2026-11-24). Whether a point and a wide circle tell that pair apart
+  is not measured. Per mode in `paths`: `found` (null when an end
   has no nodes: `why`), `edges`, `pieces` (network entities on the path; the first 50 in `pieceIds`), `ms`, and
   where the nodes came from (`fromFrom` / `toFrom`); a miss has `unverified: true` until a game shows the search
   finds such paths at all (first try two places known to connect); a search of 100 ms or more is logged. The
@@ -2553,9 +2559,14 @@ All unchecked in game. There is no command to build stations.
     which `diagnosis` says). A station with no passenger terminal (every terminal's flags read) is held against its
     cargo catchables instead (`cargoOnly`), with no walking search. The walking search is reach's (`reach --from
     <building> --to <station> --mode walk`), for at most `--paths N` buildings (default 20, 0: none), and stops
-    after 300 ms. A building is in a circle by its box centre; the engine may measure from its door or street.
-  - Not checked in a game yet (2026-11-23): whether `catchmentAreas` reads, in which frame, and whether the walking
-    search finds paths between these nodes.
+    after 300 ms. A building is in a circle by its box centre; the game counts a building whose box
+    touches a circle (measured, below), so this tool shows fewer.
+  - `catchmentAreas` reads (2026-12-01, GUI `eval` of `STATION.catchmentAreas[i].position` and `radius`, a game
+    with about 85 mods, once each). Radius: 160 m at three on-street stops, two 175 m circles at one bus terminal,
+    three circles of 50, 150 and 50 m at one rail station (all as in the base game's station files). Position is in
+    world coordinates (read at two stops). At those two stops the game's `getStationCatchables` mostly counted the
+    buildings whose boxes touch a circle (at one, 2 of the 8 touching buildings were left out). Whether the walking
+    search finds paths between these nodes is not checked in a game yet.
 - `lines` lists the company's lines: stops (station group, station and terminal, 0-based, and `loadMode`: 0
   available, 1 full load any, 2 full load all), vehicles, carriers, `customFilters`, `loads` (cargo some stop
   loads) and `vehicleCargo` (cargo the line's vehicles can carry). `--line N` lists that line only (an error when
