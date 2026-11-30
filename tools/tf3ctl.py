@@ -224,21 +224,28 @@ configuration file only; status: launching; stale after the launch's timeout plu
 was killed before the menu: the next call writes launched.json from that mark (its owner and purpose, "adopted").
 
 Shared games (D-20261130-13): with ownerCheck, a running game no role occupies -- no launch record, a record for
-another pid, a record without owner (launch --coop writes one, keeping its --owner as "launchedBy"), or one whose
+another pid, a record without owner (launch --coop writes one, keeping its --owner as "launchedBy"; every launch
+with an owner writes "launchedBy" too), or one whose
 owner is in humanOwners (a person: e.g. launch --owner <person> before handing the game over) -- is shared by every
 client, with or without --owner, without coop start and without a time limit. Every command goes but these (the
 rules coop had, 2026-11-26: the user's saves are what matters): save goes only to a test save's name (never to
 userSaves or over the loaded save), and with a person's save loaded only with --user-asked; quit, load, newgame and
 restart are the user's, and modhub validate / publish are not sent: exit 4, "refused": "coop" (launch while
-the game runs stops at "already running", exit 2). eval --write on a person's save needs --user-asked too (its code runs with every global, so it could reach
+the game runs stops at "already running", exit 2). Two quits go to a shared game (D-20261130-17; quit only, never
+restart, load or newgame): the client that launched it (launched.json's "launchedBy", written by every launch with
+an owner, a person's name too), and any client while the game is in the main menu with no save loaded (the log's
+state is main_menu with no load or new game since the start, and the newest hello is the menu copy's of this run;
+the mod checks again: _menuOnly). Their answer says which ("sharedQuit": launcher / mainMenu); quit --kill on a
+shared game kills only a game still in the main menu with no save loaded, or the launcher's with a test save
+loaded. eval --write on a person's save needs --user-asked too (its code runs with every global, so it could reach
 the real save). gameScript=2 is still for test saves only. The rest goes, without --user-asked: speed, run, pause,
 calendar-speed, window --close-all, the debug commands, and the test-save-only ones (road --ignore-errors, lights
 --off, stop --remove, running-costs writes) on the person's save too (the mod is told the game is shared: _coop,
 the --owner or "shared"; tf3ctl names it, a _coop written by hand is dropped). A game-changing command on a person's
 save counts in the record ("sharedChanges"); status says so (saving keeps the changes; the autosave has them; to go
 back, load the named save without saving), and coop end says the same and puts the count back to 0 (the game's one
-count). coop start and launch --coop are kept for old scripts and print the "no longer needed" note; coop end prints
-that the count is back to 0. An old "coop" mark in the record is ignored.
+count). coop start is kept for old scripts and prints the "no longer needed" note; launch --coop prints that the
+game started shared and that its launcher may quit it; coop end prints that the count is back to 0. An old "coop" mark in the record is ignored.
 
 Several tool processes may run at once (e.g. a long run plus status calls): a lock makes them write the single
 command file one after another, each waiting until the mod has picked its command up.
@@ -1139,6 +1146,24 @@ COOP_END_NOTE_JA = ("変更の回数を 0 に戻しました（回数はゲー�
 SHARED_MARK = "shared"  # _coop for the mod when the client has no --owner (the mod takes any non-blank name)
 LOADED_ANCHORS = (b"Application startup", b"Loading game from file", b"Start new game")
 USER_ASKED = False  # set by main from --user-asked (a shared game with a person's save loaded: save, eval --write)
+# launch --coop: the game started shared, and the client that launched it may still quit it (D-20261130-17), so the
+# old "no longer needed" (coop start's) would say less than is true
+LAUNCH_COOP_NOTE = ("the game started shared (D-20261130-13): every client may use it; the client that launched it "
+                    "(launchedBy) may also quit it (D-20261130-17)")
+LAUNCH_COOP_NOTE_JA = ("共有のゲームとして起動しました（D-20261130-13）。どの担当も使えます。起動した担当（launchedBy）は quit も"
+                       "できます（D-20261130-17）")
+# how quit_game's quit is meant (quit_game sets it): shared_check lets a shared game's quit go (D-20261130-17) only
+# for a plain quit, never for restart's, which then starts a game of its own
+QUIT_HOW = "quit"
+# the way shared_check let the last quit go to a shared game ("launcher", "mainMenu"), for _quit_game's --kill
+LAST_SHARED_QUIT = None
+# the mod's line when its main-menu copy hands over to the game being loaded (remote.script.lua afterReplace)
+MENU_STOP_LINE = "called from the main menu; the menu copy stops here"
+# the engine's line for a load or new game it gave up ("Could not init game", MenuUI AbortInit, 2026-11-30: a mod
+# of the save missing); its reason follows within a few lines as errorMsg='...'
+LOAD_ERROR_MARK = "Could not init game"
+LOAD_ERROR_HINT = ("compare the mods the save needs (info <save>, its mods) with the mods installed, or load it with "
+                   "--remove for a mod that is gone")
 
 
 class IgnoreErrorsRefused(OwnerRefused):
@@ -1559,10 +1584,82 @@ def loaded_save():
     return None
 
 
+def launcher_of(rec):
+    """Who launched the game of a launch record: "launchedBy" (written since D-20261130-17 for every launch, and by
+    launch --coop before), else its "owner" (records of older tf3ctl versions); None for a game a person started."""
+    if not isinstance(rec, dict):
+        return None
+    by = rec.get("launchedBy")
+    if isinstance(by, str) and by:
+        return by
+    owner = rec.get("owner")
+    return owner if isinstance(owner, str) and owner else None
+
+
+def menu_no_save(folder=None):
+    """Whether the running game is in the main menu with no save loaded, by signals that are each sure: the log's
+    state is main_menu, no load or new game since the game started (loaded_save None), and the newest hello is the
+    main-menu copy's from this run of the game (menu_probe). Any doubt (no log, no hello, a crash) is False. The mod
+    checks it again (_menuOnly). Never raises."""
+    try:
+        folder = folder or exchange_dir()
+        st = game_state(folder)
+        if st.get("state") != "main_menu" or st.get("gameState") != "running":
+            return False
+        if loaded_save() is not None:
+            return False
+        return menu_probe(folder, st) is not None
+    except Exception:
+        return False
+
+
+def menu_came_back(folder):
+    """Whether the main menu is back after a load or new game sent from it that the game refused (PROBE-E2): the
+    newest hello is a main-menu one, the log's last line of the mod's menu copy handing over (MENU_STOP_LINE) is
+    followed by "Main menu is ready" and by no "Game is ready" or new load, and the menu copy is of this run of the
+    game (menu_probe). Then send marks its command (_menuBack) so that the menu copy, which waits since the hand
+    over, answers again. Never raises."""
+    try:
+        hellos = hello_files(folder)
+        if not hellos:
+            return False
+        h = try_read(hellos[0])
+        if not (isinstance(h, dict) and h.get("menu")):
+            return False  # the cheap check first: no log is read in a running game
+        path = os.environ.get("TF3_LOG") or stdout_log(folder)
+        lines = log_tail_from_anchor(path, (b"Application startup", MENU_STOP_LINE.encode(), b"Loading game from file",
+                                            b"Start new game", b"Game is ready"))
+        if not lines or MENU_STOP_LINE not in lines[0]:
+            return False
+        if not any("Main menu is ready" in line for line in lines[1:]):
+            return False
+        return menu_probe(folder) is not None
+    except Exception:
+        return False
+
+
+def shared_quit_by():
+    """How a quit may go to the running shared game (D-20261130-17): "launcher" when this --owner launched it (the
+    record's launchedBy, also for --owner of a person's name), "mainMenu" when it is in the main menu with no save
+    loaded (menu_no_save), else None: a game a person started and loaded a save in keeps its fence. Never raises."""
+    try:
+        pids = game_pids()
+        rec, _ = running_launch_record(pids)
+        if OWNER and rec is not None and rec.get("pid") in pids and not rec.get("launching") \
+                and launcher_of(rec) == OWNER:
+            return "launcher"
+        if menu_no_save():
+            return "mainMenu"
+    except Exception:
+        pass
+    return None
+
+
 def shared_check(cmd, args):
     """For a client on a shared game (no role occupies it, D-20261130-13): {"shared": ..., "count": bool} when cmd
     may go (count: it changes a person's game, not a test save's), else CoopRefused. The rules coop had: the person's
     saves and which game runs stay theirs."""
+    global LAST_SHARED_QUIT
     args = args or {}
     save = loaded_save()
     test = is_test_save(save)
@@ -1583,9 +1680,17 @@ def shared_check(cmd, args):
         raise CoopRefused(head + "eval --write on their game (%s) runs with every global, so its code could reach "
                           "the real save and delete (their replacement is best effort): add --user-asked only when "
                           "the user asked for it" % (repr(save) if save else "no test save loaded"))
+    elif cmd == "quit" and QUIT_HOW == "quit" and (quit_by := shared_quit_by()):
+        # D-20261130-17: the client that launched the game, or anyone for a game in the main menu with no save
+        # loaded; nothing a person played is lost then (the mod checks the main menu again: _menuOnly)
+        LAST_SHARED_QUIT = quit_by
+        return {"shared": {"by": OWNER, "save": save, "testSave": test, "quitBy": LAST_SHARED_QUIT}, "count": False}
     elif cmd in COOP_USER_ONLY:
-        raise CoopRefused(head + "'%s' is theirs to do (which game runs is the user's): ask the user (a game of "
-                          "your own: launch --owner ROLE once this one is quit)" % cmd)
+        what = "restart" if cmd == "quit" and QUIT_HOW == "restart" else cmd
+        extra = (" (a quit goes from the client that launched the game, or for a game in the main menu with no save "
+                 "loaded, D-20261130-17)" if cmd == "quit" else "")
+        raise CoopRefused(head + "'%s' is theirs to do (which game runs is the user's)%s: ask the user (a game of "
+                          "your own: launch --owner ROLE once this one is quit)" % (what, extra))
     elif cmd in COOP_NOT_SENT:
         raise CoopRefused(head + "'%s' is not sent to a shared game (mod.io and the My Mods page are no game to "
                           "share): run it on a game launched with --owner ROLE" % cmd)
@@ -1679,8 +1784,17 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
     user_save_check(cmd, args, other)  # (save: never to a userSaves name; the mod checks it again)
     folder = folder or exchange_dir()
     args = dict(args or {})
-    for key in ("_testSave", "_testSaveRules", "_modhub", "_coop", "_userAsked"):
+    for key in ("_testSave", "_testSaveRules", "_modhub", "_coop", "_userAsked", "_menuOnly", "_menuBack"):
         args.pop(key, None)  # only this function names them
+    if isinstance(other, dict) and isinstance(other.get("shared"), dict) \
+            and other["shared"].get("quitBy") == "mainMenu":
+        # shared_check let the quit go for a game in the main menu with no save loaded (D-20261130-17): the mod
+        # checks again that no game runs, so a save loaded since then keeps its fence
+        args["_menuOnly"] = True
+    if menu_came_back(folder):
+        # the main menu is back after a load or new game the game refused (PROBE-E2): its menu copy, waiting since
+        # it handed over, answers again for a command so marked
+        args["_menuBack"] = True
     if test_save is not None:
         # the mod checks the name again, by the same rules (the configuration's: the mod cannot read the file)
         args["_testSave"] = test_save
@@ -1739,13 +1853,61 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
             remove(answer_files(folder, cid))
 
 
-def wait_new_hello(folder, cid, after_stamp, timeout, why_slow=None):
+LOAD_ERROR_RE = re.compile(r"errorMsg='([^\n]*)'")
+
+
+def game_log_size(folder):
+    """(path, size) of the game log before a load is sent, for load_error_since; (None, 0) without a log."""
+    try:
+        path = os.environ.get("TF3_LOG") or stdout_log(folder)
+        return path, os.path.getsize(path)
+    except (OSError, ToolError):
+        return None, 0
+
+
+def load_error_since(log_from):
+    """The engine's reason when it gave up the load or new game since log_from ((path, size) from game_log_size):
+    "Could not init game" then errorMsg='...' (2026-11-30: a mod of the save missing; the main menu came back, and
+    the tool used to wait for a hello until its timeout). "" when the line has no errorMsg; None when there is no
+    such line. Never raises."""
+    path, start = log_from or (None, 0)
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            end = f.tell()
+            f.seek(start if start <= end else 0)  # a log rewritten meanwhile (a new start) is read from its top
+            data = f.read(min(end, MAX_BACK)).decode("utf-8", "replace")
+    except OSError:
+        return None
+    idx = data.rfind(LOAD_ERROR_MARK)
+    if idx < 0:
+        return None
+    m = LOAD_ERROR_RE.search(data, idx, idx + 4000)
+    return m.group(1).strip() if m else ""
+
+
+def wait_new_hello(folder, cid, after_stamp, timeout, why_slow=None, log_from=None, cmd="load"):
     """After a load's ack: the new game's hello, or the load's error answer. A game that closes or crashes
-    meanwhile ends the wait at once (2026-11-15: a crashed newgame kept the tool waiting 10 minutes)."""
+    meanwhile ends the wait at once (2026-11-15: a crashed newgame kept the tool waiting 10 minutes), and so does
+    the engine's "Could not init game" in the log since log_from (PROBE-E3): an error answer with its errorMsg."""
     deadline = time.time() + timeout
     next_check = time.time() + 5
+    next_log = time.time() + 1
     gone = 0  # consecutive readings of a closed game: one odd process scan must not end a normal load
     while time.time() < deadline:
+        if log_from is not None and time.time() >= next_log:
+            next_log = time.time() + 1
+            msg = load_error_since(log_from)
+            if msg is not None:
+                out = {"ok": False, "loadError": msg,
+                       "error": "the game could not start the %s: %s (the main menu is back)"
+                                % ("save" if cmd == "load" else "new game",
+                                   msg or "no errorMsg in the log: look at `log`")}
+                if cmd == "load":
+                    out["hint"] = LOAD_ERROR_HINT
+                return out
         if time.time() >= next_check:
             next_check = time.time() + 5
             st = game_state(folder)
@@ -2278,6 +2440,7 @@ def replace_game(cmd, args, answer_only, timeout, company_init=True):
     A newgame (not the map editor) then gets company init unless company_init is False."""
     folder = exchange_dir()
     before = current_stamp(folder)
+    log_from = game_log_size(folder)  # before the send: a "Could not init game" after it is this load's
     if answer_only:
         res = send(cmd, args, timeout=90, folder=folder)
         print_start_warnings(res)
@@ -2292,7 +2455,8 @@ def replace_game(cmd, args, answer_only, timeout, company_init=True):
         print("loading ..." if cmd == "load" else "starting a new game ...", file=sys.stderr)
         if held:
             print("note: " + WAIT_FOR_START_NOTE, file=sys.stderr)
-        after = wait_new_hello(folder, ack["id"], before, timeout, WAIT_FOR_START_SLOW if held else None)
+        after = wait_new_hello(folder, ack["id"], before, timeout, WAIT_FOR_START_SLOW if held else None,
+                               log_from=log_from, cmd=cmd)
         res = after if after.get("ok") is False else {"ok": True, "plan": ack, "hello": after}
         if held and res.get("ok"):  # a failed loadGame never reached the button
             res = dict(res, note=WAIT_FOR_START_DONE)
@@ -2458,8 +2622,10 @@ def write_launched(pid, owner=None, cmd="launch", now=None, purpose=None):
         gone = remove_launched()
         return dict(gone or {}, written=False, why="no --owner" if not owner else "no game process found")
     path = launched_path()
+    # launchedBy: who started it, kept when launch --coop (or coop start) drops the owner; the launcher may quit a
+    # shared game (D-20261130-17), and aom-env's guard reads it too
     record = {"v": 1, "owner": owner, "pid": int(pid), "started_at": int(time.time() if now is None else now),
-              "cmd": cmd, "purpose": (PURPOSE if purpose is None else purpose) or ""}
+              "cmd": cmd, "purpose": (PURPOSE if purpose is None else purpose) or "", "launchedBy": owner}
     try:
         _write_record(record)
     except OSError as e:
@@ -2692,7 +2858,7 @@ def adopt_launching(pids=None, now=None):
             record = {"v": 1, "owner": mark["owner"], "pid": int(pid), "started_at": int(mark["at"]),
                       "cmd": "launch",  # as write_launched writes it for a restart too
                       "purpose": mark.get("purpose") if isinstance(mark.get("purpose"), str) else "",
-                      "adopted": True}
+                      "adopted": True, "launchedBy": mark["owner"]}
             _write_record(record)
         remove_launching(mark.get("id"))
         _sessions_start_once(pid, record["cmd"], record["owner"], record["purpose"], mark["at"])
@@ -3016,8 +3182,8 @@ def shared_summary(rec, pids):
 
 
 def coop_gone(out, note=COOP_GONE_NOTE, note_ja=COOP_GONE_NOTE_JA, said="coop "):
-    """coop start and launch --coop: the note that they are not needed any more (coop end: what it did, note and
-    note_ja, said "coop end: "), in the answer and on stderr."""
+    """coop start: the note that it is not needed any more (coop end and launch --coop: what they did, note and
+    note_ja, said "coop end: " / "launch --coop: "), in the answer and on stderr."""
     print("note: " + said + note, file=sys.stderr)
     out.update(coopNote=note, coopNoteJa=note_ja)
     return out
@@ -3135,14 +3301,18 @@ def launched_pid():
 def quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, how="quit", defer_end=None):
     """defer_end: a dict that gets the ended pids ("pids", "extra") instead of their "end" lines, for restart,
     which writes them once it knows whether a new process is started (how restart) or not (how quit)."""
+    global QUIT_HOW
     asked = set()
     # the session log: the processes about to be quit are marked first, so that another tf3ctl call that sees them
     # gone while this one still waits writes their end as this quit (how), not as "gone"
+    QUIT_HOW = how  # shared_check: a shared game's quit may go for a plain quit only (D-20261130-17)
     try:
         res = _quit_game(timeout, kill, force, asked_out=asked, on_asked=lambda p: sessions_mark_ending(p, how))
     except BaseException:
         sessions_mark_ending(asked, None)  # the game stays (or this call was stopped): no quit to write
         raise
+    finally:
+        QUIT_HOW = "quit"
     gone = remove_launched()  # only reached with the game seen stopped
     if gone:
         res["launchedFile"] = gone
@@ -3169,20 +3339,37 @@ def _quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, asked_out=None
         on_asked(asked)
     if not asked:
         return {"ok": True, "how": "not running"}
+    global LAST_SHARED_QUIT
     err = None
+    menu_refused = False
+    LAST_SHARED_QUIT = None  # shared_check sets it when it lets this quit go to a shared game
     try:
         res = send("quit", timeout=20)
         if not res.get("ok"):
             err = res.get("error") or "the mod refused"
+            menu_refused = "_menuOnly" in str(err) or "main menu with no save loaded" in str(err)
     except OwnerRefused:
         raise  # not this owner's game: never on to --kill
     except ToolError as e:  # GameNotReady too: loading, a menu without the probe, no hello at all
         err = str(e)
+    shared_by = LAST_SHARED_QUIT
     if err is None and wait_exit(timeout):
-        return {"ok": True, "how": "quit"}
+        out = {"ok": True, "how": "quit"}
+        if shared_by:
+            out["sharedQuit"] = shared_by  # D-20261130-17: launcher, or mainMenu
+        return out
     why = err or f"it is still running {timeout:g} s after app.quit"
     if not kill:
         raise ToolError(f"the game did not quit: {why} (--kill ends it with SIGKILL; an unsaved game is lost)")
+    if shared_by:
+        # a shared game (D-20261130-17 let the quit go): SIGKILL would lose what a person may have played since,
+        # so only a game still in the main menu with no save loaded, or the launcher's with a test save loaded
+        save = loaded_save()
+        if menu_refused or not (menu_no_save() or (shared_by == "launcher" and save is not None
+                                                     and is_test_save(save))):
+            raise ToolError("the game did not quit (%s), and it is shared (D-20261130-13): not killed, since it is "
+                            "not in the main menu with no save loaded%s; ask the user"
+                            % (why, "" if shared_by != "launcher" else " and no test save is loaded"))
     # an upload to mod.io may be under way (the mod refuses a quit while it is Publishing; a mark is there from the
     # moment the tool sent one): a SIGKILL in the middle of it leaves mod.io in a state nobody knows. Not even
     # --force kills then; a person decides, after looking at mod.io.
@@ -3753,13 +3940,21 @@ def _cmd_start_after_quit(ns, restart, plan, coop, lang, out, end_quit):
         out["ok"] = bool(res.get("ok"))
         if res.get("note"):
             out["note"] = res["note"]
+        if "loadError" in res:
+            # PROBE-E3: the game refused the save (the main menu is back): said at the top, not only inside "load"
+            out["error"] = res.get("error")
+            if res.get("hint"):
+                out["hint"] = res["hint"]
+            print("error: " + str(out["error"]), file=sys.stderr)
+            if res.get("hint"):
+                print("hint: " + res["hint"], file=sys.stderr)
     if coop:
         # after the load (a shared game refuses a load): the record keeps who ran it, but no owner, whether the
         # load went or not, so the game is no role's
         if out["launchedFile"].get("written"):
             path = unoccupy_launched(OWNER)
             out["launchedFile"] = dict(out["launchedFile"], owner=None, launchedBy=OWNER, shared=bool(path))
-        coop_gone(out)
+        coop_gone(out, LAUNCH_COOP_NOTE, LAUNCH_COOP_NOTE_JA, said="launch --coop: ")
     return out
 
 
@@ -7729,7 +7924,8 @@ def make_parser():
     wg.add_argument("--at", metavar="X,Y", help="one point (for a negative x write --at=-100,50)")
     wg.add_argument("--grid", metavar="X0,Y0,X1,Y1,STEP", help="points every STEP metres in the box, at most %d; "
                     "rows from Y0 up, each from X0: ~ water, . land, ? not read" % WATER_MAX_POINTS)
-    qu = sub.add_parser("quit", help="quit the game (app.quit through the probe)")
+    qu = sub.add_parser("quit", help="quit the game (app.quit through the probe); a shared game only from the client "
+                        "that launched it, or while it is in the main menu with no save loaded (D-20261130-17)")
     qu.add_argument("--kill", action="store_true", help="SIGKILL when it does not quit (an unsaved game is lost)")
     qu.add_argument("--timeout", type=float, default=QUIT_TIMEOUT_SEC)
     qu.add_argument("--force", action="store_true", help="kill even if another client used the game recently")
@@ -7762,7 +7958,8 @@ def make_parser():
         if name == "launch":
             st.add_argument("--coop", action="store_true", help="start the game unoccupied (no role owns it, "
                             "the launch record keeps --owner as launchedBy): every client may then use it as shared "
-                            "(D-20261130-13); coop end from this --owner takes it back")
+                            "(D-20261130-13); this --owner may still quit it (D-20261130-17); coop end from this --owner "
+                            "takes it back")
             st.add_argument("--reason", help="no effect (kept for old scripts)")
             st.add_argument("--minutes", type=int, default=60, help="no effect (kept for old scripts)")
         if name == "restart":

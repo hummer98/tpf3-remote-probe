@@ -308,6 +308,37 @@ class FileHandlingTest(unittest.TestCase):
         self.assertIs(got["ok"], False)
         self.assertLess(time.time() - t0, 2)
 
+    def test_could_not_init_game_in_the_log_ends_a_load_wait_with_its_reason(self):
+        """PROBE-E3 (2026-11-30): a save with a mod missing: the engine logs "Could not init game" and errorMsg,
+        the main menu comes back and no hello follows; the wait used to run into its timeout."""
+        log = os.path.join(self.dir, "stdout.txt")
+        old = ("[2026-11-30 08:00:00Z - ERROR    - Main Thread      - Main           ]+ Could not init game\n"
+               "    | DetailMessage: errorMsg='an older one'\n")
+        write(log, old)
+        size = os.path.getsize(log)
+        with self.assertRaises(tf3ctl.ToolError, msg="an error before the send is not this load's"):
+            tf3ctl.wait_new_hello(self.dir, 9, "1_1", timeout=1.6, log_from=(log, size))
+        with open(log, "a", encoding="utf-8") as f:
+            f.write("[2026-11-30 08:31:36Z - ERROR    - Main Thread      - Main           ]+ Could not init game\n"
+                    "    | DetailMessage: errorMsg='Not all required mods are installed.'\n"
+                    "    + Location: MenuUI.cpp(2081): AbortInit\n"
+                    "[2026-11-30 08:31:38Z - MESSAGE  - Main Thread      - Main           ]  Main menu is ready\n")
+        t0 = time.time()
+        got = tf3ctl.wait_new_hello(self.dir, 9, "1_1", timeout=30, log_from=(log, size))
+        self.assertLess(time.time() - t0, 3)
+        self.assertIs(got["ok"], False)
+        self.assertEqual(got["loadError"], "Not all required mods are installed.")
+        self.assertIn("Not all required mods are installed.", got["error"])
+        self.assertIn("info <save>", got["hint"])
+        got = tf3ctl.wait_new_hello(self.dir, 9, "1_1", timeout=30, log_from=(log, size), cmd="newgame")
+        self.assertIn("new game", got["error"])
+        self.assertNotIn("hint", got, "the hint names a save's mods: load only")
+        # a log rewritten meanwhile (smaller than the offset) is read from its top
+        write(log, "+ Could not init game\n    | DetailMessage: errorMsg='x'\n")
+        self.assertEqual(tf3ctl.load_error_since((log, size)), "x")
+        self.assertIsNone(tf3ctl.load_error_since((None, 0)))
+        self.assertIsNone(tf3ctl.load_error_since((os.path.join(self.dir, "none.txt"), 0)))
+
     def test_cleanup_keeps_answers_another_tool_may_wait_for(self):
         write(os.path.join(self.dir, "remote_probe__hello_2_2.lua"), "x")
         write(os.path.join(self.dir, "remote_probe__hello_1_1.lua"), "x")
@@ -578,7 +609,7 @@ class WaitForStartTest(unittest.TestCase):
         err = io.StringIO()
         waited = {}
 
-        def wait(folder, cid, after, t, why_slow=None):
+        def wait(folder, cid, after, t, why_slow=None, log_from=None, cmd="load"):
             waited["why_slow"] = why_slow
             if hello is None:
                 raise tf3ctl.ToolError("the game did not come back from the load in 0 s: " + str(why_slow))
@@ -3046,7 +3077,7 @@ class QuitLaunchTest(unittest.TestCase):
         with unittest.mock.patch.object(tf3ctl, "send", fake_send), \
                 unittest.mock.patch.object(tf3ctl, "exchange_dir", lambda: "/nonexistent"), \
                 unittest.mock.patch.object(tf3ctl, "current_stamp", lambda folder: "a"), \
-                unittest.mock.patch.object(tf3ctl, "wait_new_hello", lambda *a: {"stamp": "b"}), \
+                unittest.mock.patch.object(tf3ctl, "wait_new_hello", lambda *a, **k: {"stamp": "b"}), \
                 unittest.mock.patch.object(tf3ctl, "remove", lambda *a: None), \
                 unittest.mock.patch.object(tf3ctl, "answer_files", lambda *a: []), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
@@ -3084,7 +3115,7 @@ class QuitLaunchTest(unittest.TestCase):
         with unittest.mock.patch.object(tf3ctl, "send", fake_send), \
                 unittest.mock.patch.object(tf3ctl, "exchange_dir", lambda: "/nonexistent"), \
                 unittest.mock.patch.object(tf3ctl, "current_stamp", lambda folder: "a"), \
-                unittest.mock.patch.object(tf3ctl, "wait_new_hello", lambda *a: {"stamp": "b"}), \
+                unittest.mock.patch.object(tf3ctl, "wait_new_hello", lambda *a, **k: {"stamp": "b"}), \
                 unittest.mock.patch.object(tf3ctl, "remove", lambda *a: None), \
                 unittest.mock.patch.object(tf3ctl, "answer_files", lambda *a: []):
             answers["newgame"] = {"ok": True, "dryRun": True, "plan": {}, "warnings": ["difficulty_util not available (x)"]}
@@ -4154,7 +4185,7 @@ class LaunchedFileTest(unittest.TestCase):
         self.assertEqual(res, {"written": self.path, "owner": "alice", "pid": 4242})
         with open(self.path) as f:
             self.assertEqual(json.load(f), {"v": 1, "owner": "alice", "pid": 4242, "started_at": 1794890000,
-                                            "cmd": "launch", "purpose": ""})
+                                            "cmd": "launch", "purpose": "", "launchedBy": "alice"})
         self.assertEqual(tf3ctl.remove_launched(), {"removed": self.path})
         self.assertFalse(os.path.exists(self.path))
         self.assertIsNone(tf3ctl.remove_launched(), "nothing to remove is no error")
@@ -4485,7 +4516,8 @@ class SessionLogTest(unittest.TestCase):
         tf3ctl.PURPOSE = "shot"
         tf3ctl.write_launched(5, owner="alice", now=100)
         self.assertEqual(json.loads(read(self.launched)),
-                         {"v": 1, "owner": "alice", "pid": 5, "started_at": 100, "cmd": "launch", "purpose": "shot"})
+                         {"v": 1, "owner": "alice", "pid": 5, "started_at": 100, "cmd": "launch", "purpose": "shot",
+                          "launchedBy": "alice"})
 
     def test_a_launch_without_a_purpose_is_not_refused(self):
         self.launches(10)
@@ -4916,6 +4948,7 @@ class SessionLogTest(unittest.TestCase):
         rec = json.loads(read(self.launched))
         self.assertEqual((rec["owner"], rec["pid"], rec["purpose"], rec["cmd"], rec["started_at"], rec["adopted"]),
                          ("alice", self.GAME, "measure", "launch", at, True))
+        self.assertEqual(rec["launchedBy"], "alice", "D-20261130-17: the adopted record names its launcher too")
         self.assertFalse(os.path.exists(self.launching), "the mark goes once the record is there")
         self.assertEqual([(l["event"], l["pid"], l["owner"], l["purpose"], l.get("adopted")) for l in self.lines()],
                          [("start", self.GAME, "alice", "measure", True)])
@@ -5309,6 +5342,30 @@ class LaunchEndToEndTest(unittest.TestCase):
         self.assertEqual(code, 0, res)
         self.assertEqual(tf3ctl.game_pids(), [])
         self.assertFalse(os.path.exists(record))
+
+    def test_a_load_the_game_refuses_ends_with_its_reason_and_the_menu_answers_again(self):
+        """PROBE-E3 / PROBE-E2 (2026-11-30): launch --load of a save the game cannot start (a mod missing): the
+        engine logs "Could not init game" and the main menu comes back. launch exits 1 with the reason and a hint
+        (not a 600 s timeout); afterwards the menu probe answers status, and its launcher's quit goes."""
+        record = os.path.join(os.environ["XDG_RUNTIME_DIR"], "tf3ctl", "launched.json")
+        write(self.steam, read(self.steam).replace(" 60 menu\n", " 60 menu-loadfails\n"))
+        with unittest.mock.patch.dict(os.environ, FAKE_GAME_LOG=self.log):
+            t0 = time.time()
+            code, res = self.ctl("--owner", "tester", "launch", "--load", "probe", "--launch-timeout", "30",
+                                 "--timeout", "120")
+            self.assertEqual(code, 1, res)
+            self.assertLess(time.time() - t0, 60, "the log's reason ends the wait")
+            self.assertIn("Could not init game", read(self.log))
+            self.assertTrue(res["load"]["loadError"], res)
+            self.assertIn(res["load"]["loadError"], res["error"])
+            self.assertIn("info <save>", res["hint"])
+            self.assertEqual(json.loads(read(record))["launchedBy"], "tester")
+            code, res = self.ctl("--owner", "other", "status")
+            self.assertEqual(code, 0, res)
+            self.assertTrue(res["menu"], "the menu probe answers again (PROBE-E2)")
+            code, res = self.ctl("--owner", "tester", "quit")
+            self.assertEqual(code, 0, res)
+            self.assertEqual(tf3ctl.game_pids(), [])
 
 
 
@@ -7090,19 +7147,204 @@ class SharedTest(unittest.TestCase):
             out = tf3ctl.cmd_start(ns, restart=False)
         self.assertEqual(seen, [None])
         self.assertTrue(out["ok"])
-        self.assertEqual(out["coopNote"], tf3ctl.COOP_GONE_NOTE)
-        self.assertIn(tf3ctl.COOP_GONE_NOTE, err.getvalue())
+        self.assertEqual((out["coopNote"], out["coopNoteJa"]), (tf3ctl.LAUNCH_COOP_NOTE, tf3ctl.LAUNCH_COOP_NOTE_JA))
+        self.assertIn("note: launch --coop: the game started shared (D-20261130-13)", err.getvalue())
+        self.assertIn("may also quit it (D-20261130-17)", err.getvalue())
+        self.assertNotIn("no longer needed", err.getvalue())
+        self.assertIn("quit", out["coopNoteJa"])
         rec = self.rec()
         self.assertNotIn("owner", rec)
         self.assertEqual((rec["launchedBy"], rec["pid"]), ("alice", 4242))
         self.assertNotIn("coop", rec)
         self.assertIsNone(tf3ctl.read_launched()[0]["owner"])
-        # now shared: also for its launcher, which no longer quits or loads it
+        # now shared: also for its launcher, which no longer loads it, but may quit it (D-20261130-17)
         self.assertTrue(self.goes("build", {"res": "x"})["count"])
         self.refused("load", {"save": "s"})
+        self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher")
         tf3ctl.OWNER = "bob"
         self.goes("window", {"entity": 1})
         self.assertEqual(tf3ctl.shared_note()["shared"]["launchedBy"], "alice")
+
+    # D-20261130-17: two quits go to a shared game
+    def menu_log(self, *extra):
+        lines = ["[2026-11-30 08:30:00Z - MESSAGE  - Main Thread      - Main           ]  Application startup",
+                 "[2026-11-30 08:31:32Z - MESSAGE  - Main Thread      - Main           ]  Main menu is ready"]
+        write(self.log, "\n".join(lines + list(extra)) + "\n")
+
+    def menu_hello(self, menu=True):
+        write(os.path.join(self.x, tf3ctl.PREFIX + "hello_1_1.lua"),
+              "function data() return { json = %s } end" % json.dumps(json.dumps({"menu": menu})))
+
+    def quit_refused(self, cmd="quit", how="quit"):
+        tf3ctl.QUIT_HOW = how
+        try:
+            with self.assertRaises(tf3ctl.CoopRefused) as cm:
+                tf3ctl.check_game_owner(cmd, {})
+        finally:
+            tf3ctl.QUIT_HOW = "quit"
+        return str(cm.exception)
+
+    def test_d17_every_launch_records_its_launcher(self):
+        self.record("alice")
+        self.assertEqual((self.rec()["owner"], self.rec()["launchedBy"]), ("alice", "alice"))
+        use_config(dict(CONFIGURED, humanOwners=["yamamoto"]))
+        self.record("yamamoto")
+        self.assertEqual((self.rec()["owner"], self.rec()["launchedBy"]), ("yamamoto", "yamamoto"),
+                         "a person's name is kept as well")
+
+    def test_d17_the_launcher_quits_its_shared_game_and_nobody_else(self):
+        self.loaded("aom-eu-1900")  # a person's save: the launcher's quit goes all the same
+        self.raw_record({"v": 1, "pid": 4242, "started_at": 1, "cmd": "launch", "launchedBy": "alice"})  # --coop
+        note = self.goes("quit")
+        self.assertEqual(note["shared"]["quitBy"], "launcher")
+        self.assertFalse(note["count"])
+        seen = {}
+        res = self.sent("quit", {}, seen)
+        self.assertEqual(res["shared"]["quitBy"], "launcher")
+        self.assertNotIn("_menuOnly", seen, "the launcher's quit is not tied to the main menu")
+        for cmd in ("load", "newgame"):
+            self.quit_refused(cmd)
+        self.assertIn("'restart'", self.quit_refused(how="restart"), "restart starts a game of its own: refused")
+        for owner in ("bob", None):
+            tf3ctl.OWNER = owner
+            self.assertIn("D-20261130-17", self.quit_refused())
+        # a record of another process names no launcher of this game
+        tf3ctl.OWNER = "alice"
+        self.raw_record({"v": 1, "pid": 1111, "started_at": 1, "cmd": "launch", "launchedBy": "alice"})
+        self.quit_refused()
+
+    def test_d17_launch_under_a_persons_name_keeps_it_as_the_launcher(self):
+        use_config(dict(CONFIGURED, humanOwners=["yamamoto"]))
+        self.loaded("aom-eu-1900")
+        self.record("yamamoto")
+        tf3ctl.OWNER = "yamamoto"
+        self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher")
+        self.quit_refused("load")
+        tf3ctl.OWNER = "alice"
+        self.quit_refused()
+        # a record of an older tf3ctl (no launchedBy): its owner stands for the launcher
+        self.raw_record({"v": 1, "owner": "yamamoto", "pid": 4242, "started_at": 1, "cmd": "launch"})
+        tf3ctl.OWNER = "yamamoto"
+        self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher")
+
+    def test_d17_any_client_quits_a_game_in_the_main_menu_with_no_save(self):
+        with unittest.mock.patch.dict(os.environ, TF3_ASSUME_RUNNING="1"):
+            self.menu_log()
+            self.menu_hello()
+            for owner in ("alice", "bob", None):  # a person started it: no record
+                tf3ctl.OWNER = owner
+                note = self.goes("quit")
+                self.assertEqual(note["shared"]["quitBy"], "mainMenu", owner)
+                self.assertFalse(note["count"])
+                seen = {}
+                self.sent("quit", {}, seen)
+                self.assertIs(seen["_menuOnly"], True, "the mod checks the main menu again")
+                self.assertNotIn("_menuBack", seen)
+                for cmd in ("load", "newgame"):
+                    self.quit_refused(cmd)
+                self.quit_refused(how="restart")
+            # a hand-written mark is dropped
+            seen = {}
+            self.sent("speed", {"speed": 1, "_menuOnly": True, "_menuBack": True}, seen)
+            self.assertNotIn("_menuOnly", seen)
+            self.assertNotIn("_menuBack", seen)
+
+    def test_d17_no_main_menu_quit_without_a_sure_signal(self):
+        with unittest.mock.patch.dict(os.environ, TF3_ASSUME_RUNNING="1"):
+            self.menu_hello()
+            cases = (("a save loaded", lambda: self.loaded("aom-eu-1900")),
+                     ("a new game", lambda: self.loaded("")),
+                     ("back in the menu after a save", lambda: self.menu_log(
+                         "[2026-11-30 08:32:00Z - MESSAGE  - Load Game Pool 1 - Main ]  Loading game from file x",
+                         "[2026-11-30 08:33:00Z - MESSAGE  - Main Thread      - Main ]  Game is ready",
+                         "[2026-11-30 08:40:00Z - MESSAGE  - Main Thread      - Main ]  Main menu is ready")),
+                     ("still starting", lambda: write(self.log, "[2026-11-30 08:30:00Z - MESSAGE  - Main Thread - "
+                                                               "Main ]  Application startup\n")),
+                     ("no log", lambda: os.remove(self.log)))
+            for why, setup in cases:
+                setup()
+                self.assertIn("D-20261130-17", self.quit_refused(), why)
+                self.assertFalse(tf3ctl.menu_no_save(), why)
+            self.menu_log()
+            self.assertTrue(tf3ctl.menu_no_save())
+            self.menu_hello(menu=False)  # the newest hello is a game's
+            self.quit_refused()
+            os.remove(os.path.join(self.x, tf3ctl.PREFIX + "hello_1_1.lua"))  # no hello at all
+            self.quit_refused()
+        self.menu_hello()
+        self.assertFalse(tf3ctl.menu_no_save(), "no game process seen: not sure")
+
+    def test_d17_a_role_occupied_game_still_refuses_another_role(self):
+        with unittest.mock.patch.dict(os.environ, TF3_ASSUME_RUNNING="1"):
+            self.menu_log()
+            self.menu_hello()
+            self.record("bob")
+            with self.assertRaises(tf3ctl.OwnerRefused) as cm:
+                tf3ctl.check_game_owner("quit", {})
+            self.assertNotIsInstance(cm.exception, tf3ctl.CoopRefused, "occupied, even in the main menu")
+            tf3ctl.OWNER = "bob"
+            self.assertIsNone(tf3ctl.check_game_owner("quit", {}))
+
+    def test_d17_a_game_a_person_started_keeps_every_refusal(self):
+        self.loaded("aom-eu-1900")
+        for how in self.user_started_games():
+            for owner in ("alice", "bob", None):
+                tf3ctl.OWNER = owner
+                for cmd in ("quit", "load", "newgame"):
+                    self.quit_refused(cmd)
+                self.quit_refused(how="restart")
+
+    def test_d17_quit_kill_on_a_shared_game_kills_only_what_loses_nothing(self):
+        killed = []
+
+        def run(shared_by, answer, exits=(False, True)):
+            seq = list(exits)
+
+            def fake_send(cmd, args=None, timeout=20, **kw):
+                tf3ctl.LAST_SHARED_QUIT = shared_by
+                return answer
+            with unittest.mock.patch.object(tf3ctl, "send", fake_send), \
+                    unittest.mock.patch.object(tf3ctl, "wait_exit", lambda t: seq.pop(0) if seq else True), \
+                    unittest.mock.patch.object(tf3ctl, "read_pending", lambda: None), \
+                    unittest.mock.patch.object(tf3ctl, "recent_other_owner", lambda: None), \
+                    unittest.mock.patch.object(tf3ctl.os, "kill", lambda pid, sig: killed.append(pid)):
+                return tf3ctl._quit_game(timeout=0.1, kill=True)
+        refused = {"ok": False, "error": "quit refused: it was sent for a game in the main menu with no save "
+                                         "loaded, and a game is running"}
+        for shared_by, answer in (("mainMenu", refused), ("launcher", {"ok": True}), ("mainMenu", {"ok": True})):
+            self.loaded("aom-eu-1900")
+            with self.assertRaises(tf3ctl.ToolError) as cm:
+                run(shared_by, answer)
+            self.assertIn("not killed", str(cm.exception), shared_by)
+        self.assertEqual(killed, [])
+        self.loaded("probe-flat-base")  # the launcher's game with a test save: nothing of a person's lost
+        self.assertEqual(run("launcher", {"ok": True})["how"], "kill")
+        self.assertEqual(killed, [4242])
+        self.assertEqual(run("launcher", {"ok": True}, exits=(True,)), {"ok": True, "how": "quit",
+                                                                        "sharedQuit": "launcher"})
+
+    def test_e2_a_command_after_a_refused_menu_load_is_marked_for_the_menu_copy(self):
+        stop = ("[2026-11-30 08:31:33Z - MESSAGE  - Main Thread      - Main           ]  [remote_probe] loadGame "
+                "called from the main menu; the menu copy stops here")
+        ready = "[2026-11-30 08:31:38Z - MESSAGE  - Main Thread      - Main           ]  Main menu is ready"
+        with unittest.mock.patch.dict(os.environ, TF3_ASSUME_RUNNING="1"):
+            self.menu_hello()
+            self.menu_log(stop, "[2026-11-30 08:31:36Z - ERROR - Main ]+ Could not init game", ready)
+            self.assertTrue(tf3ctl.menu_came_back(self.x))
+            seen = {}
+            self.sent("speed", {"speed": 1}, seen)
+            self.assertIs(seen["_menuBack"], True)
+            self.assertTrue(tf3ctl.menu_no_save(), "no save was loaded: the main-menu quit goes too")
+            tf3ctl.OWNER = None
+            self.assertEqual(self.goes("quit")["shared"]["quitBy"], "mainMenu")
+            for why, lines in (("the load still under way", (stop,)),
+                               ("the game is up", (stop, ready, "[x] Game is ready")),
+                               ("no hand over", (ready,))):
+                self.menu_log(*lines)
+                self.assertFalse(tf3ctl.menu_came_back(self.x), why)
+            self.menu_log(stop, ready)
+            self.menu_hello(menu=False)
+            self.assertFalse(tf3ctl.menu_came_back(self.x), "the newest hello is a game's")
 
     def test_a_launch_under_a_human_owner_name_still_sends_its_own_load_and_new_game(self):
         """launch --owner <a humanOwners name> --load X / --new (and with --coop): the load or new game is that
@@ -7131,30 +7373,38 @@ class SharedTest(unittest.TestCase):
             self.assertEqual(len(seen), 1, argv)
             self.assertIsNone(seen[0][1], argv)
             self.assertIsNone(tf3ctl.SELF_LAUNCHED_PID, "the mark lasts only for that step")
-            # after the launch, the same name is a shared-game client like any other
-            self.refused("quit")
+            # after the launch, the same name is a shared-game client like any other, but for its launcher's
+            # quit (D-20261130-17)
             self.refused("load", {"save": "aom-eu-1900"})
+            self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher", argv)
+            tf3ctl.OWNER = "other"
+            self.refused("quit")
 
     def test_a_human_owner_name_cannot_quit_load_or_save_over_the_persons_game(self):
-        """--owner of a humanOwners name on a record of that name: quit, load and a save over the loaded save are
-        refused as for any shared-game client (before: "own" rights, so any client naming itself so could)."""
+        """--owner of a humanOwners name on a record of that name: load, newgame and a save over the loaded save are
+        refused as for any shared-game client (before: "own" rights, so any client naming itself so could). Its
+        quit goes since D-20261130-17 (the launcher's quit, the name kept as launchedBy); another client's not."""
         use_config(dict(CONFIGURED, humanOwners=["player"]))
         self.record("player")
         self.loaded("aom-eu-1900")
         tf3ctl.OWNER = "player"
-        for cmd, args in (("quit", None), ("load", {"save": "aom-eu-1900"}), ("newgame", {}),
+        for cmd, args in (("load", {"save": "aom-eu-1900"}), ("newgame", {}),
                           ("save", {"name": "aom-eu-1900"}), ("save", {})):
             self.refused(cmd, args)
+        self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher")
+        tf3ctl.OWNER = "other"
+        self.refused("quit")
         tf3ctl.OTHER_OWNER_OK = True  # does not widen it either
         self.refused("quit")
         tf3ctl.OTHER_OWNER_OK = False
-        code, _, _ = self.main(["--owner", "player", "quit"])
+        code, _, _ = self.main(["--owner", "other", "quit"])
         self.assertEqual(code, 4)
+        tf3ctl.OWNER = "player"
         self.assertEqual(tf3ctl.game_access(self.rec(), [4242]), "shared")
         self.assertFalse(tf3ctl.hands_back(self.rec(), [4242]), "coop end does not hand it to a person's name")
         tf3ctl.coop_end()
         self.assertEqual(self.rec()["owner"], "player", "unchanged")
-        self.refused("quit")
+        self.refused("load", {"save": "aom-eu-1900"})
 
     def coop_launched(self, by="alice"):
         """The record launch --coop leaves: no owner, launchedBy (as unoccupy_launched writes it)."""
@@ -7165,7 +7415,8 @@ class SharedTest(unittest.TestCase):
     def test_the_launcher_takes_its_coop_game_back_with_coop_end_and_then_quits(self):
         self.coop_launched()
         tf3ctl.OWNER = "alice"
-        self.refused("quit")  # before coop end: shared, its launcher too
+        self.refused("load", {"save": "aom-eu-1900"})  # before coop end: shared, its launcher too
+        self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher", "but its quit goes (D-20261130-17)")
         code, out, err = self.main(["--owner", "alice", "coop", "end"])
         self.assertEqual(code, 0)
         res = json.loads(out)
@@ -7197,8 +7448,10 @@ class SharedTest(unittest.TestCase):
             self.assertNotIn("owner", rec)
             self.assertEqual(rec["launchedBy"], "alice")
             self.assertNotIn("sharedChanges", rec)
-            tf3ctl.OWNER = "alice"
             self.refused("quit")
+            tf3ctl.OWNER = "alice"
+            self.refused("load", {"save": "aom-eu-1900"})
+            self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher", "the launcher's quit (D-20261130-17)")
         # a person's name as launchedBy takes nothing back either
         use_config(dict(CONFIGURED, humanOwners=["player"]))
         self.coop_launched(by="player")
@@ -8827,11 +9080,16 @@ class FencesTest(_ForceBase):
         self.shared()
         self.refused("save", {"name": self.PERSON}, "not a test save's name")
         self.refused("save", {"name": "probe-x"}, "add --user-asked")
-        for cmd, args in (("quit", None), ("load", {"save": "probe-x"}), ("newgame", {})):
+        for cmd, args in (("load", {"save": "probe-x"}), ("newgame", {})):
             self.refused(cmd, args, "is theirs to do")
+        self.assertEqual(tf3ctl.check_game_owner("quit", {})["shared"]["quitBy"], "launcher",
+                         "alice launched it: her quit goes (D-20261130-17)")
+        tf3ctl.OWNER = "bob"
+        self.refused("quit", None, "is theirs to do")
+        tf3ctl.OWNER = "alice"
         tf3ctl.USER_ASKED = True
         self.refused("save", {"name": self.PERSON}, "not a test save's name")
-        for cmd, args in (("quit", None), ("load", {"save": "probe-x"})):
+        for cmd, args in (("load", {"save": "probe-x"}),):
             self.refused(cmd, args, "is theirs to do")
         self.assertEqual(self.answer("save", {"name": "probe-x"})[0]["name"], "probe-x")
         tf3ctl.USER_ASKED = False
