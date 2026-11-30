@@ -58,7 +58,7 @@ mod's hello file and waits for the answer file. Answers carry one JSON string; t
   tf3ctl.py running-costs --model bus_1900        # read only: metadata.cost / .maintenance (runningCosts,
             # runningCostScale, maintenanceScale, ...) and the model's vehicles with getRunningCost per year
   tf3ctl.py running-costs --model bus_1900 --scale-running 2 [--set-maintenance 1.5] [--where gui]   # test saves
-            # only (as road --ignore-errors; in this owner's coop any save): the fields written in place, in the game script (needs the
+            # only (as road --ignore-errors; on a shared game any save): the fields written in place, in the game script (needs the
             # mod setting gameScript: --param hummer_remote_probe:gameScript=2 at launch / load) or the GUI; the
             # answer has before, the writes (the engine's error word for word) and after, in both Lua states
   tf3ctl.py eval 'api.engine.getComponent(1, 1)' [--file x.lua] [--depth 6] [--max-chars 200000] [--gs]
@@ -67,7 +67,7 @@ mod's hello file and waits for the answer file. Answers carry one JSON string; t
             # any save. The value as JSON (cut at the depth and size, marked), print's lines, or {kind: compile |
             # runtime, error}. No timeout (the game's Lua has no debug.sethook): a loop that never ends hangs the game.
             # --gs: in the probe's game script (needs gameScript=2, as running-costs)
-  tf3ctl.py eval --write 'CODE' [--user-asked]   # every global: test saves only (in this owner's coop any save,
+  tf3ctl.py eval --write 'CODE' [--user-asked]   # every global: test saves only (on a shared game any save,
             # a person's only with --user-asked);
             # app.saveGame / deleteSavegame raise (best effort: the real app stays reachable through require("_G"))
   tf3ctl.py finance [--since GAMETIME] [--vehicles 601,602] [--columns 4]   # read only: the finance table's rows
@@ -134,12 +134,12 @@ mod's hello file and waits for the answer file. Answers carry one JSON string; t
             # track pieces as road builds roads (RoadType TRACK; --tunnel: edge type TUNNEL, the ends' z required);
             # --batch pieces.json: at most 16 in one proposal, "@a" for a node the pieces share (a switch where
             # three meet). The answer gives the edges (pieceEdges) and the engine's errors. Not checked in a game yet
-  tf3ctl.py stop --remove 31660 [--dry-run [--engine-check]]   # test saves only (coop: any): a road stop (bus /
+  tf3ctl.py stop --remove 31660 [--dry-run [--engine-check]]   # test saves only (shared game: any): a road stop (bus /
             # tram stop: a station on a street piece), or every stop of a station group, taken off its street
             # (the piece laid again without it); refused while a line stops there. Not checked in a game yet
   tf3ctl.py road --inspect-node 4077   # read only: the node's pieces, construction, set-up (with its
             # trafficLightPreference YES / NO / AUTO), octree hits
-  tf3ctl.py lights --node 4077 --off [--dry-run]   # test saves only (coop: any): the junction's traffic light
+  tf3ctl.py lights --node 4077 --off [--dry-run]   # test saves only (shared game: any): the junction's traffic light
             # taken off as the node's window does it (trafficLightPreference NO); then road joins the node
             # one straight road piece, no click: meant for test saves; an end within --snap m of a road node joins it
   tf3ctl.py road --from 1500,-300 --to 1620,-300 --ignore-errors [--dry-run]   # for test saves only: skips the
@@ -184,15 +184,15 @@ mod's hello file and waits for the answer file. Answers carry one JSON string; t
             # when that has none, --previous-revision N; the page's name, summary and description are kept unless
             # --update-metadata, which replaces them with modinfo.json's)
   tf3ctl.py modhub publish-clear --yes       # remove that mark, after looking at mod.io
-  tf3ctl.py --owner bob coop start --reason "test the new depot with the user" [--minutes 60]   # share the game
-  tf3ctl.py --owner bob coop end             # the mark goes; says whether the game was changed during coop
+  tf3ctl.py coop start | coop end           # not needed (D-20261130-13): exit 0 with a note; end shows the shared
+            # game's change count (and how to go back) and puts it back to 0
 
 The configuration file ($TF3CTL_CONFIG, else $XDG_CONFIG_HOME/tf3ctl/config.json, else ~/.config/tf3ctl/config.json;
 tools/config.example.json shows every key and its default) turns on what only some setups want: ownerCheck (the
-owner check below), coop, testSavePrefixes / testSaveDigitFirst (which save names count as test saves: probe-* by
+owner check below), humanOwners (owner names that are people, not roles: their games are shared), testSavePrefixes / testSaveDigitFirst (which save names count as test saves: probe-* by
 default), userSaves (a person's saves that never count, whatever their names start with: none by default),
 modhub.validateFolders / publishFolders / publishedIds (modhub validate and publish: none by default), and pointer. Without the file all of them are off. A file that cannot be read (not JSON, an unknown key, a value of
-the wrong kind, coop without ownerCheck, ...) stops every command: nothing is sent, the reason goes to stderr and as
+the wrong kind, ...) stops every command: nothing is sent, the reason goes to stderr and as
 JSON ("refused": "config-broken"), exit 2. Only `tf3ctl.py config` still answers then (exit 2, "file": {"state":
 "broken", "error"}), to see what to fix. `tf3ctl.py config` shows what is in effect, and status carries "config":
 {"path", "state": "file" or "none"}.
@@ -201,16 +201,15 @@ The debug commands (stock set, steps, money, town develop / size / connect, comp
 lights --off, stop --remove, road --ignore-errors, eval --write) change the save's contents as no player can: their
 answers carry "saveNote" (saving keeps the change). They are meant for test saves, but only road --ignore-errors,
 lights --off, stop --remove, running-costs writes and eval --write check that a test save (testSavePrefixes, not userSaves) is loaded (or that
-this --owner's coop is on: then any save); the others go to any save.
+the game is shared, see below: then any save); the others go to any save.
 
 --owner (or TF3CTL_OWNER) names the client sending commands (a person or a script). It is shown (status:
 run.owner, lastAction) and used for a warning when another owner changed the game in the last 10 minutes. With
 "ownerCheck": true, launch / restart with an owner leave $XDG_RUNTIME_DIR/tf3ctl/launched.json (/tmp/tf3ctl-<uid>/ without it): that
 owner and the game's pid; it goes when tf3ctl sees the game stopped. While the game runs, a command that changes the
-game (save, quit, load, speed, build, ...; also restart's quit and quit --kill) goes only to the game this --owner
-started: it is refused (exit 4, nothing sent) when the record names another owner, when there is no --owner, and
-when there is no record or its pid is not the running game (a game started outside tf3ctl, e.g. by a person from
-Steam). Reading commands, --dry-run / --list and camera without arguments always go. Without ownerCheck none of
+game (save, quit, load, speed, build, ...; also restart's quit and quit --kill) on a game another --owner
+started (its record names that owner and its pid is the running game: the game is occupied) is refused (exit 4,
+nothing sent). Every other running game is shared (D-20261130-13; see below). Reading commands, --dry-run / --list and camera without arguments always go. Without ownerCheck none of
 this is refused (launch / restart with an owner still write the record: road --ignore-errors keeps its force
 mark there). --other-owner-ok sends anyway,
 for a client the others agreed may use that game; the answer (otherOwnerOk) and the game's log line say so.
@@ -224,22 +223,21 @@ launch with an owner waits for the main menu, launching.json beside launched.jso
 configuration file only; status: launching; stale after the launch's timeout plus 60 s). A launch whose tf3ctl
 was killed before the menu: the next call writes launched.json from that mark (its owner and purpose, "adopted").
 
-With "coop": true, coop start --reason "..." [--minutes 60] (or launch --coop --reason "...") shares the running game between the user
-and this --owner: the game this owner started, or one a person started from Steam (never another owner's). The
-launch record then carries "coop": {"with", "reason", "since", "until"[, "modified", "changes"]}; it counts until
-"until", while its pid is the running game. Meanwhile this owner may send any command but these (2026-11-26: the
-user's saves are what matters): save goes only to a test save's name, and with a person's save loaded only with
---user-asked; quit, load, newgame and restart are the user's, and modhub validate / publish are not sent: exit 4,
-"refused": "coop". eval --write on a person's save needs --user-asked too (its code runs with every global, so it
-could reach the real save). The rest goes, without --user-asked: speed, run, pause, calendar-speed, window
---close-all, the debug commands, and the test-save-only ones (road --ignore-errors, lights --off, stop --remove,
-running-costs writes) on the person's save too (the mod is told it is this owner's coop: _coop; tf3ctl names it, a _coop written
-by hand is dropped). A game-changing command on a
-person's save sets "modified" and counts "changes"; status and coop end say so. coop end removes the mark.
-A mark whose until has passed, or a malformed one (no client, until not a finite number or more than 7 days ahead),
-on the running game is the strict side: the user may still be playing, so its launcher and client send no
-game-changing command (exit 4, "refused": "coop-expired" / "coop-invalid"; not with --other-owner-ok either) until
-coop start extends or rewrites it, or coop end removes it. Its time running out never removes it; status says so.
+Shared games (D-20261130-13): with ownerCheck, a running game no role occupies -- no launch record, a record for
+another pid, a record without owner (launch --coop writes one, keeping its --owner as "launchedBy"), or one whose
+owner is in humanOwners (a person: e.g. launch --owner <person> before handing the game over) -- is shared by every
+client, with or without --owner, without coop start and without a time limit. Every command goes but these (the
+rules coop had, 2026-11-26: the user's saves are what matters): save goes only to a test save's name (never to
+userSaves or over the loaded save), and with a person's save loaded only with --user-asked; quit, load, newgame and
+restart are the user's, and modhub validate / publish are not sent: exit 4, "refused": "coop" (launch while
+the game runs stops at "already running", exit 2). eval --write on a person's save needs --user-asked too (its code runs with every global, so it could reach
+the real save). gameScript=2 is still for test saves only. The rest goes, without --user-asked: speed, run, pause,
+calendar-speed, window --close-all, the debug commands, and the test-save-only ones (road --ignore-errors, lights
+--off, stop --remove, running-costs writes) on the person's save too (the mod is told the game is shared: _coop,
+the --owner or "shared"; tf3ctl names it, a _coop written by hand is dropped). A game-changing command on a person's
+save counts in the record ("sharedChanges"); status says so, and coop end says it (saving keeps the changes; to go
+back, load the named save without saving) and puts the count back to 0. coop start / end and launch --coop are kept
+for old scripts and only print the note; an old "coop" mark in the record is ignored.
 
 Several tool processes may run at once (e.g. a long run plus status calls): a lock makes them write the single
 command file one after another, each waiting until the mod has picked its command up.
@@ -259,7 +257,7 @@ TF3CTL_OTHER_BACKUPS = backups of profile.lua made by other tools (files or fold
 on Windows; a folder counts while a file is in it): while one exists, --lang and the restore refuse, so the backups are
 put back in the reverse order they were made. TF3_ASSUME_RUNNING = any non-empty value: take the game as running
 without the process list (state is never closed / crashed, gameState stays running unless TF3_PROC names a fake
-/proc, the main menu's hello is not checked against the process start; for tests, or where the process list cannot show the game). The owner check and the coop mark's
+/proc, the main menu's hello is not checked against the process start; for tests, or where the process list cannot show the game). The owner check and the shared game's
 refusals still look for the game's process: when the list does not show it, they let every command through; so
 does the forced mark after road --ignore-errors (saving only to probe-force-* names).
 
@@ -365,8 +363,12 @@ CONFIG_NAME = "config.json"
 CONFIG_DEFAULTS = {
     # --owner and the launch record: game-changing commands go only to the game this --owner started
     "ownerCheck": False,
-    # coop start / end and launch --coop: a person and one client share the running game
+    # no effect since D-20261130-13 (still read, so that older files stay readable): coop start / end and
+    # launch --coop only say that a game no role occupies is always shared
     "coop": False,
+    # --owner names that are people, not roles (clients): a game launched with one of them (or by nobody through
+    # tf3ctl) is occupied by no role, so every client may share it under the shared rules (shared_check)
+    "humanOwners": [],
     # saves the test-save-only fences take: names starting with one of these ...
     "testSavePrefixes": ["probe-"],
     # ... or with one digit and then no digit ("3-probe")
@@ -422,7 +424,7 @@ def config_values(raw):
             if not isinstance(v, bool):
                 raise ValueError("%s must be true or false" % key)
             out[key] = v
-        elif key in ("testSavePrefixes", "userSaves"):
+        elif key in ("testSavePrefixes", "userSaves", "humanOwners"):
             out[key] = _config_names(v, key)
         elif key == "modhub":
             if not isinstance(v, dict):
@@ -442,10 +444,6 @@ def config_values(raw):
                     raise ValueError("unknown key modhub.%s" % mk)
         else:
             raise ValueError("unknown key %s" % key)
-    # coop keeps every other client away from the person's game only through the owner check: without it a
-    # second script could save or quit the person's game mid-coop.
-    if out["coop"] and not out["ownerCheck"]:
-        raise ValueError("coop needs ownerCheck true")
     return out
 
 
@@ -485,8 +483,8 @@ def config_broken_text():
 
 TEST_SAVE_PREFIX_MIN = 3  # a 1-2 character prefix ("a", "3-") is the start of many a player's save name
 # everything a test save's name decides (is_test_save's callers), for the warnings
-TEST_SAVE_USES = ("road --ignore-errors, lights --off, stop --remove, running-costs writes and eval --write, save during coop, loads with "
-                  "gameScript=2, and which coop commands count as changes")
+TEST_SAVE_USES = ("road --ignore-errors, lights --off, stop --remove, running-costs writes and eval --write, save on a shared game, loads with "
+                  "gameScript=2, and which commands on a shared game count as changes")
 
 
 def test_save_warnings():
@@ -497,7 +495,7 @@ def test_save_warnings():
     if not prefixes:
         out.append("warning: testSavePrefixes is empty: what needs a test save (%s) " % TEST_SAVE_USES
                    + ("takes only saves named with one digit first" if CONFIG["testSaveDigitFirst"]
-                      else "is refused on every save, and every coop change counts"))
+                      else "is refused on every save, and every change on a shared game counts"))
     for p in prefixes:
         if len(p) < TEST_SAVE_PREFIX_MIN:
             out.append("warning: testSavePrefixes has %r, shorter than %d characters: many save names start with "
@@ -1054,6 +1052,9 @@ def _wait_pickup(folder, cid, holder, game):
 OWNER = None  # set by main from --owner / TF3CTL_OWNER
 PURPOSE = None  # set by main from --purpose (launch, restart, load, newgame); None: not given
 OTHER_OWNER_OK = False  # set by main from --other-owner-ok
+# the pid of the game this very process launched, only while it sends that launch's own load / newgame: an --owner of
+# humanOwners has "own" rights on that game for that one step and never else (nothing outside this process sets it)
+SELF_LAUNCHED_PID = None
 
 # commands in CHANGES_GAME whose --dry-run still does work in the game (the validator runs for minutes)
 DRY_RUN_CHANGES = {"modhubPublish", "modhubValidate", "lightsOff"}  # lightsOff: its dry run asks the engine
@@ -1078,9 +1079,10 @@ def changes_game(cmd, args):
 
 
 def read_launched():
-    """(record, why): the launch record as written by write_launched (or coop start), or (None, why it does not
-    count). A record without an owner counts only while it carries a coop mark (or coopChanges, after coop end): a game a person started, shared with
-    one client (coop start); its "owner" is None then."""
+    """(record, why): the launch record as written by write_launched (or by the shared change count, launch --coop),
+    or (None, why it does not count). A record without an owner (no "owner" key, or null) counts too: a game no role
+    occupies (launch --coop writes "launchedBy" instead; a game a person started has a record only once a client
+    changed it: sharedChanges); its "owner" is None then."""
     path = launched_path()
     try:
         st = os.lstat(path)
@@ -1097,8 +1099,7 @@ def read_launched():
     owner, pid = rec.get("owner"), rec.get("pid")
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         return None, "the launch record %s has no owner and pid" % path
-    # any coop key counts here, a malformed one too: coop_mark then makes it the strict side, and coop end removes it
-    if owner is None and ("coop" in rec or isinstance(rec.get("coopChanges"), int)):
+    if owner is None:
         return dict(rec, owner=None), None
     if not isinstance(owner, str) or not owner:
         return None, "the launch record %s has no owner and pid" % path
@@ -1106,40 +1107,44 @@ def read_launched():
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# coop: a person and one client (--owner) share the running game. The launch record carries
-# "coop": {"with", "reason", "since", "until"[, "modified", "changes"]}; it counts while until is ahead and the
-# record's pid is the running game. The client then may do what helps a person playing (look, build, test events),
-# but nothing that takes the game away from them or writes their saves.
+# Occupied and shared games (D-20261130-13, 2026-11-30: the coop mark got in the way far more than it helped; "every
+# game but an e2e that declared it occupies the game is coop"). A game launched with --owner ROLE is occupied: only
+# that owner changes it (check_game_owner, --other-owner-ok as before). Every other running game is shared: no launch
+# record, a record of another process, or one whose owner is missing or one of humanOwners (a person). Every client
+# may then do what helps a person playing (look, build, test events, the test-save-only commands on any save), but
+# nothing that takes the game away from the person or writes their saves (shared_check, the rules coop had). The
+# guard outside stops nothing on a shared game, so these rules are the only fence there. The old coop mark in a
+# record ("coop": {...}) is ignored: coop start / end and launch --coop only say so.
 
 # saves tf3ctl's clients may write and change freely: the configuration's testSavePrefixes, or (testSaveDigitFirst)
 # one digit and then no digit ("3-probe"), but never a name in userSaves. Every other name is a person's own save.
 TEST_SAVE_ONE_DIGIT = re.compile(r"[0-9](?![0-9])")
-COOP_MINUTES_MAX = 7 * 24 * 60  # a mark further ahead, NaN or Infinity is no mark (also for the guard outside)
-COOP_UNTIL_MAX_SEC = COOP_MINUTES_MAX * 60
-COOP_REASON_MAX = 200
-# what the coop client may not send (2026-11-26: the person's saves are what matters, so everything else goes,
-# the debug and test-save-only commands too, on the person's own save): which game runs is the person's (quit,
-# load, newgame; restart goes through quit); saving is "save"'s own rule in coop_check
+# what no client sends to a shared game (2026-11-26, for coop then: the person's saves are what matters, so
+# everything else goes, the debug and test-save-only commands too, on the person's own save): which game runs is the
+# person's (quit, load, newgame; restart goes through quit, and launch refuses a running game); saving is "save"'s
+# own rule in shared_check
 COOP_USER_ONLY = {"quit", "load", "newgame"}
 # outward, or the main menu's: mod.io uploads and the My Mods page's validator are no game shared with a person
 COOP_NOT_SENT = {"modhubValidate", "modhubPublish"}
 COOP_UNCOUNTED = {"camera", "window", "speed", "save", "calendarSpeedSet"}  # they leave the world as it was
+COOP_GONE_NOTE = "no longer needed: games not occupied by a role are always shared (D-20261130-13)"
+COOP_GONE_NOTE_JA = "もう要りません。担当が占有していないゲームは、いつでも共有です（D-20261130-13）"
+SHARED_MARK = "shared"  # _coop for the mod when the client has no --owner (the mod takes any non-blank name)
 LOADED_ANCHORS = (b"Application startup", b"Loading game from file", b"Start new game")
-USER_ASKED = False  # set by main from --user-asked (during coop with a person's save loaded: save, eval --write)
+USER_ASKED = False  # set by main from --user-asked (a shared game with a person's save loaded: save, eval --write)
 
 
 class IgnoreErrorsRefused(OwnerRefused):
-    """road --ignore-errors on a game that is not a test save's (outside this owner's coop), or under another coop
-    mark; nothing was sent. Exit code 4."""
+    """road --ignore-errors on a game that is not a test save's (unless the game is shared); nothing was sent.
+    Exit code 4."""
     refused = "ignore-errors"
 
 
 def ignore_errors_check(cmd, args):
     """Before a command carrying ignoreErrors (road --ignore-errors): the loaded save's name when it may go, which
     the mod checks again (_testSave). Refused (nothing sent): on any command but road; when the loaded save is not a
-    test save's (a person's save, a new game with no name yet, or not known from the log), outside this owner's own
-    coop; while the running game carries any other coop mark (expired, malformed, or another client's: a person may
-    be playing). None without ignoreErrors."""
+    test save's (a person's save, a new game with no name yet, or not known from the log), unless the game is shared
+    (no role occupies it: loaded_test_save_or_refuse). None without ignoreErrors."""
     if not args or "ignoreErrors" not in args:
         return None
     if cmd != "road":
@@ -1150,29 +1155,90 @@ def ignore_errors_check(cmd, args):
     return loaded_test_save_or_refuse(head, IgnoreErrorsRefused)
 
 
-def my_coop():
-    """True while the running game's coop mark is active and names this --owner (coop_check decides its commands)."""
-    pids = game_pids()
-    rec, _ = read_launched()
-    if not (pids and rec is not None and OWNER):
+def human_owners():
+    """The configuration's humanOwners: --owner names that are people, whose games no role occupies."""
+    return tuple(CONFIG.get("humanOwners") or ())
+
+
+def occupant(rec, pids):
+    """The role that occupies the running game: the launch record's owner when the record is the running game's
+    and its owner is not one of humanOwners. None: the game is no role's (no record, a record of another process,
+    no owner, a person's name)."""
+    if rec is None or rec.get("pid") not in pids:
+        return None
+    owner = rec.get("owner")
+    if not isinstance(owner, str) or not owner or owner in human_owners():
+        return None
+    return owner
+
+
+def game_access(rec, pids):
+    """How this --owner reaches the running game: "own" (the record's owner, a role: its rights as before),
+    "occupied" (another role's: check_game_owner refuses), "shared" (no role's: shared_check decides). An --owner
+    listed in humanOwners never has "own" rights, even on a record of its name: any client can name itself so, and
+    the person's game would then take quit, load and saves over it from anyone. Such a client is a shared-game
+    client, every kept fence applies; the one exception is the load or new game this very process sends as the
+    step of its own launch (SELF_LAUNCHED_PID). Only with ownerCheck on; without it every client is "own", as before."""
+    if not CONFIG["ownerCheck"]:
+        return "own"
+    if OWNER and rec is not None and rec.get("pid") in pids and rec.get("owner") == OWNER \
+            and (OWNER not in human_owners() or rec.get("pid") == SELF_LAUNCHED_PID):
+        return "own"
+    return "occupied" if occupant(rec, pids) is not None else "shared"
+
+
+def running_launch_record(pids):
+    """(record, why) as read_launched gives them, but while a launch through tf3ctl is under way (its launching mark
+    counts and its tf3ctl still waits for the main menu, some 15 s before launched.json is written) and the running
+    game has no record of its own: a stand-in record for the mark's owner ("launching": true), so that the game
+    counts as that owner's from its first moment, as with a written record. Without it the game would look like
+    one a person started from Steam and be shared (D-20261130-13) for those seconds. A mark whose game (gamePid)
+    is not among pids is another game's; a mark of a person's name (humanOwners) gives a shared game, as its record
+    would. Never raises."""
+    rec, why = read_launched()
+    if rec is not None and rec.get("pid") in pids:
+        return rec, why
+    try:
+        if not pids or not sessions_enabled():
+            return rec, why  # nothing writes a mark without the configuration file
+        mark = read_launching()
+        if mark is None or not isinstance(mark.get("owner"), str) or not mark["owner"] \
+                or not _launching_tool_alive(mark):
+            # no launch under way (a stopped one is adopt_launching's). The record is read once more: a launch
+            # writes launched.json before it removes its mark, so one that ended between the two reads above has
+            # its record by now, and the game is not taken for a shared one for that moment
+            return read_launched()
+        pid = mark.get("gamePid")
+        if isinstance(pid, int) and not isinstance(pid, bool):
+            if pid not in pids:
+                return rec, why  # its game is gone or not that one
+        else:
+            pid = pids[0]  # its game not noted yet: the running one is taken to be it (the strict side)
+        return {"v": 1, "owner": mark["owner"], "pid": pid, "cmd": "launch", "launching": True}, why
+    except Exception:
+        return rec, why
+
+
+def shared_game():
+    """True while the running game is shared for this --owner (game_access). Never raises."""
+    try:
+        pids = game_pids()
+        if not pids:
+            return False
+        rec, _ = running_launch_record(pids)
+        return game_access(rec, pids) == "shared"
+    except Exception:
         return False
-    coop = active_coop(rec, pids)
-    return coop is not None and OWNER in coop_with(coop)
 
 
 def loaded_test_save_or_refuse(head, refusal):
-    """The loaded save's name when it is a test save's and the running game carries no coop mark (active, expired or
-    malformed: a person may be playing); else refusal(head + why) is raised, nothing sent. A new game with no save
-    name yet, or a save not known from the log, is refused too. An active coop mark naming this --owner goes on to
-    any save (2026-11-26: in coop the person's saves are kept by save's own rule): the loaded save's name then, or
-    "" when it is not known; send names the coop for the mod (_coop). Any other mark still refuses (another client,
-    even with --other-owner-ok, an expired or a malformed mark)."""
-    if my_coop():
+    """The loaded save's name when it is a test save's; else refusal(head + why) is raised, nothing sent. A new game
+    with no save name yet, or a save not known from the log, is refused too. On a shared game (no role occupies it,
+    D-20261130-13) these go on to any save (2026-11-26, then for coop: the person's saves are kept by save's own
+    rule): the loaded save's name then, or "" when it is not known; send names the shared game for the mod (_coop).
+    An old coop mark in the record changes nothing."""
+    if shared_game():
         return loaded_save() or ""
-    pids = game_pids()
-    rec, _ = read_launched()
-    if pids and rec is not None and coop_mark(rec, pids)[0] is not None:
-        raise refusal(head + "the running game carries a coop mark, so the user may be playing it (coop end first)")
     save = loaded_save()
     if save == "":
         raise refusal(head + "the running game is a new game with no save name yet. Save it under a test "
@@ -1186,14 +1252,14 @@ def loaded_test_save_or_refuse(head, refusal):
 
 
 class RunningCostsRefused(OwnerRefused):
-    """running-costs --set-* / --scale-* on a game that is not a test save's (outside this owner's coop), or under
-    another coop mark; nothing was sent. Exit code 4."""
+    """running-costs --set-* / --scale-* on a game that is not a test save's (unless the game
+    is shared); nothing was sent. Exit code 4."""
     refused = "running-costs"
 
 
 def running_costs_check(cmd, args):
     """Before runningCostsSet (running-costs --set-* / --scale-*): the loaded save's name, which the mod checks
-    again (_testSave), when it is a test save's or this owner's coop is on; else RunningCostsRefused,
+    again (_testSave), when it is a test save's or the game is shared; else RunningCostsRefused,
     nothing sent (the same rules as road --ignore-errors). None for any other command: the read-only running-costs
     and finance go anywhere."""
     if cmd != "runningCostsSet":
@@ -1204,14 +1270,14 @@ def running_costs_check(cmd, args):
 
 
 class LightsRefused(OwnerRefused):
-    """lights --off on a game that is not a test save's (outside this owner's coop), or under another coop mark;
+    """lights --off on a game that is not a test save's (unless the game is shared);
     nothing was sent. Exit code 4."""
     refused = "lights"
 
 
 def lights_check(cmd, args):
     """Before lightsOff (lights --off, its --dry-run too: it asks the engine): the loaded save's name, which the mod
-    checks again (_testSave), when it is a test save's or this owner's coop is on; else LightsRefused,
+    checks again (_testSave), when it is a test save's or the game is shared; else LightsRefused,
     nothing sent (the same rules as road --ignore-errors). None for any other command."""
     if cmd != "lightsOff":
         return None
@@ -1220,15 +1286,15 @@ def lights_check(cmd, args):
 
 
 class StopRemoveRefused(OwnerRefused):
-    """stop --remove on a game that is not a test save's (outside this owner's coop), or under another coop mark;
+    """stop --remove on a game that is not a test save's (unless the game is shared);
     nothing was sent. Exit code 4."""
     refused = "stop"
 
 
 def stop_remove_check(cmd, args):
     """Before stopRemove (stop --remove, its --dry-run too, as lights --off's: what it would take off is the loaded
-    save's): the loaded save's name, which the mod checks again (_testSave), when it is a test save's or this owner's
-    coop is on; else StopRemoveRefused, nothing sent. None for any other command."""
+    save's): the loaded save's name, which the mod checks again (_testSave), when it is a test save's or the game is
+    shared; else StopRemoveRefused, nothing sent. None for any other command."""
     if cmd != "stopRemove":
         return None
     head = ("refused 'stop --remove', nothing sent (for test saves only: it takes a stop off a street and lays the "
@@ -1237,14 +1303,14 @@ def stop_remove_check(cmd, args):
 
 
 class EvalRefused(OwnerRefused):
-    """eval --write on a game that is not a test save's (outside this owner's coop), or under another coop mark;
+    """eval --write on a game that is not a test save's (unless the game is shared);
     nothing was sent. Exit code 4."""
     refused = "eval"
 
 
 def eval_write_check(cmd, args):
     """Before evalWrite (eval --write): the loaded save's name, which the mod checks again (_testSave), when it is a
-    test save's or this owner's coop is on (any save then, a person's with --user-asked: coop_check); else EvalRefused,
+    test save's or the game is shared (any save then, a person's with --user-asked: shared_check); else EvalRefused,
     nothing sent. None for any other command: eval alone (its environment has no writers) goes to any save."""
     if cmd != "evalWrite":
         return None
@@ -1268,7 +1334,7 @@ def test_save_checks(cmd, args):
 # launch record carries "forced": true and "forcedCount". A game built past the engine's checks then saves only
 # under FORCED_SAVE_PREFIX names, so the state never lands in a test base or a person's save. The mark is part of the
 # record: the next launch / restart writes a new record without it, and the record goes once the game is seen
-# stopped. Any "forced" key counts (the strict side, like a malformed coop mark).
+# stopped. Any "forced" key counts (the strict side).
 FORCED_SAVE_PREFIX = "probe-force-"
 
 
@@ -1307,17 +1373,17 @@ def loaded_forced_save():
 class UserSaveRefused(OwnerRefused):
     """save to one of the configuration's userSaves (a person's play save), or save with no name while one is
     loaded or the loaded save is not known; nothing was sent. Exit code 4. Neither --other-owner-ok nor --user-asked
-    sends it (coop keeps its own rule: coop_check)."""
+    sends it (a shared game keeps its own rule: shared_check)."""
     refused = "user-save"
 
 
 def user_save_check(cmd, args, other=None):
-    """Before save outside this owner's coop: refused (UserSaveRefused, nothing sent) when the name is one of
+    """Before save on a game that is not shared: refused (UserSaveRefused, nothing sent) when the name is one of
     userSaves (a path counts by its file name), or, with no name (the mod would write the loaded save), when the
     loaded save is one of them or is not known (the strict side, as the test-save checks). A team's play save named
-    like a test save was saved over by a client that loaded it (2026-11-29). In coop coop_check decides: it already
-    writes test saves' names only."""
-    if cmd != "save" or (isinstance(other, dict) and other.get("coop") is not None):
+    like a test save was saved over by a client that loaded it (2026-11-29). On a shared game shared_check decides:
+    it already writes test saves' names only."""
+    if cmd != "save" or (isinstance(other, dict) and other.get("shared") is not None):
         return
     name = (args or {}).get("name")
     head = "refused 'save', nothing sent: "
@@ -1368,25 +1434,46 @@ def forced_save_check(cmd, args):
         "the next launch / restart has none)" % (name, n, "" if n == 1 else "s", FORCED_SAVE_PREFIX))
 
 
+def running_record(pids):
+    """Under launched_lock: the running game's launch record to add a mark or a count to, or a new one without an
+    owner (a game a person started: the shared game's own record, D-20261130-13) for the running game's pid. Its
+    pid keeps it to this run of the game: a later launch writes its own, and the record goes once the game is seen
+    stopped."""
+    rec, _ = read_launched()
+    if rec is not None and rec["pid"] in pids:
+        return rec
+    pid = launched_pid()
+    pid = pid if pid in pids else max(pids)
+    return {"v": 1, "owner": None, "pid": int(pid), "started_at": int(time.time()), "cmd": "shared"}
+
+
+def write_running_record(record):
+    """_write_record, without the "owner" key when it is None (as write_launched writes a record without one)."""
+    if record.get("owner") is None:
+        record = {k: v for k, v in record.items() if k != "owner"}
+    return _write_record(record)
+
+
 def note_forced(cmd, args):
     """Before a forced road build (ignoreErrors, not dryRun) is written for the mod: the force mark in the running
-    game's launch record, count + 1. Without a record of the running game to keep it in, or when it cannot be
-    written, the build is refused (IgnoreErrorsRefused, nothing sent): a force nobody remembers would let a save
-    through. Counted before the send, so a build that then fails still counts (the strict side)."""
+    game's launch record, count + 1. Without a record of the running game (a shared game a person started) a record
+    without an owner is written to keep it in (running_record). When it cannot be written, the build is refused
+    (IgnoreErrorsRefused, nothing sent): a force nobody remembers would let a save through. Counted before the
+    send, so a build that then fails still counts (the strict side)."""
     if cmd != "road" or not args or args.get("ignoreErrors") is not True or args.get("dryRun") is True:
         return None
     head = "refused 'road --ignore-errors', nothing sent: "
     pids = game_pids()
     if not pids:
         return None  # no game: send says where the game is, and nothing is built
+    rec0, _ = running_launch_record(pids)
+    if rec0 is not None and rec0.get("launching"):
+        # the launch writes its own record when the main menu is up and would drop a mark written now
+        raise IgnoreErrorsRefused(head + "a launch by %s is under way; send it once the launch is done"
+                                  % rec0["owner"])
     try:
         with launched_lock():
-            rec, why = read_launched()
-            if rec is None or rec["pid"] not in pids:
-                raise IgnoreErrorsRefused(
-                    head + "no launch record of the running game to keep the force mark in (%s); the mark keeps "
-                    "later saves to %s* names. Start the game with tf3ctl launch / restart --owner"
-                    % (why or "the record names pid %d, not the running game" % rec["pid"], FORCED_SAVE_PREFIX))
+            rec = running_record(pids)
             n = forced_count(rec, pids) or 0
             record = dict(rec, forced=True, forcedCount=n + 1)
             if record.get("owner") is None:
@@ -1424,19 +1511,9 @@ def forced_note():
 
 
 class CoopRefused(OwnerRefused):
-    """A command the coop client may not send while a person shares the game; nothing was sent. Exit code 4."""
+    """A command no client sends to a shared game (no role occupies it: a person may be playing); nothing was sent.
+    Exit code 4. Its refused stays "coop": the rules are the ones coop had."""
     refused = "coop"
-
-
-class CoopMarkRefused(OwnerRefused):
-    """A game-changing command from the launcher or the client of a coop mark that does not count any more (its
-    until is past: "coop-expired") or that is malformed ("coop-invalid"), on the running game; nothing was sent.
-    Exit code 4. The strict side, like the guard outside: the person may still be playing, so the mark only ends
-    by coop end (or the game ending), never by its time running out."""
-
-    def __init__(self, msg, refused):
-        super().__init__(msg)
-        self.refused = refused
 
 
 def is_test_save(name, path_ok=True):
@@ -1475,77 +1552,15 @@ def loaded_save():
     return None
 
 
-def coop_with(coop):
-    """The coop mark's clients: "with" is one name (a list is read too, for other writers)."""
-    w = coop.get("with") if isinstance(coop, dict) else None
-    if isinstance(w, str):
-        return [w] if w else []
-    if isinstance(w, list):
-        return [x for x in w if isinstance(x, str) and x]
-    return []
-
-
-def coop_mark(rec, pids, now=None):
-    """(state, why) of the record's coop mark on the running game: state "active" (with named, until ahead, at
-    most COOP_UNTIL_MAX_SEC), "expired" (well formed, until past) or "invalid" (no or empty with; until not a
-    finite number or too far ahead; the mark not an object), with why for "invalid". (None, None) when the record
-    has no coop key or its pid is not the running game's (the shared game ended)."""
-    if not isinstance(rec, dict) or "coop" not in rec or rec.get("pid") not in pids:
-        return None, None
-    c = rec["coop"]
-    if not isinstance(c, dict):
-        return "invalid", "the mark is not an object"
-    if not coop_with(c):
-        return "invalid", "it names no client (with)"
-    until = c.get("until")
-    if isinstance(until, bool) or not isinstance(until, (int, float)) or not math.isfinite(until):
-        return "invalid", "its until %r is not a finite number" % (until,)
-    now = time.time() if now is None else now
-    if until > now + COOP_UNTIL_MAX_SEC:
-        return "invalid", "its until is more than %d days ahead" % (COOP_UNTIL_MAX_SEC // 86400)
-    if until <= now:
-        return "expired", None
-    return "active", None
-
-
-def active_coop(rec, pids, now=None):
-    """The record's coop mark while it counts: until ahead, the record's pid among the running game's. Else None."""
-    state, _ = coop_mark(rec, pids, now)
-    return rec["coop"] if state == "active" else None
-
-
-def coop_mark_refusal(cmd, rec, pids, now=None):
-    """CoopMarkRefused for this --owner when the running game's coop mark is expired or malformed and this owner
-    is its launcher or one of its clients: the person is taken to be playing. Else None (other owners are checked
-    as before)."""
-    state, why = coop_mark(rec, pids, now)
-    if state not in ("expired", "invalid") or not OWNER:
-        return None
-    c = rec["coop"]
-    if OWNER != rec.get("owner") and OWNER not in coop_with(c):
-        # a person's game whose mark names no client that can be read: whose coop it is is not known, so no
-        # client changes it (not with --other-owner-ok either)
-        if not (rec.get("owner") is None and not coop_with(c)):
-            return None
-    if state == "expired":
-        return CoopMarkRefused(
-            "refused '%s', nothing sent: the coop (%s with the user) expired at %s, and the user may still be "
-            "playing. To go on, extend it with coop start; to finish, coop end"
-            % (cmd, ", ".join(coop_with(c)), _clock(c["until"])), "coop-expired")
-    return CoopMarkRefused(
-        "refused '%s', nothing sent: the coop mark on the running game is malformed (%s), so the user is taken to "
-        "be playing. Remove it with coop end, or write it anew with coop start" % (cmd, why), "coop-invalid")
-
-
-def coop_check(cmd, args, coop):
-    """For the coop client: {"coop": ..., "count": bool} when cmd may go (count: it changes a person's game), else
-    CoopRefused."""
+def shared_check(cmd, args):
+    """For a client on a shared game (no role occupies it, D-20261130-13): {"shared": ..., "count": bool} when cmd
+    may go (count: it changes a person's game, not a test save's), else CoopRefused. The rules coop had: the person's
+    saves and which game runs stay theirs."""
     args = args or {}
     save = loaded_save()
     test = is_test_save(save)
-    who = ", ".join(coop_with(coop))
-    head = ("refused '%s', nothing sent: during coop (%s with the user, until %s) the user is playing, so "
-            % (cmd, who, time.strftime("%H:%M", time.localtime(coop["until"]))))
+    head = ("refused '%s', nothing sent: no role occupies the running game (it is shared, D-20261130-13), so the "
+            "user may be playing it, and " % cmd)
     if cmd == "save":
         target = args.get("name")
         if not is_test_save(target, path_ok=False):
@@ -1556,19 +1571,19 @@ def coop_check(cmd, args, coop):
                               "when the user asked for it" % (repr(save) if save else "no test save loaded"))
     elif cmd == "evalWrite" and not test and not USER_ASKED:
         # its code runs with every global, so it can reach the real saveGame / deleteSavegame (their replacement is
-        # best effort) and write over the person's save, the one thing coop keeps; --user-asked: send marks it for
-        # the mod (_userAsked)
+        # best effort) and write over the person's save, the one thing a shared game keeps; --user-asked: send
+        # marks it for the mod (_userAsked)
         raise CoopRefused(head + "eval --write on their game (%s) runs with every global, so its code could reach "
                           "the real save and delete (their replacement is best effort): add --user-asked only when "
                           "the user asked for it" % (repr(save) if save else "no test save loaded"))
     elif cmd in COOP_USER_ONLY:
-        raise CoopRefused(head + "'%s' is theirs to do (which game runs is the user's); ask the user, or end coop "
-                          "with them first (coop end)" % cmd)
+        raise CoopRefused(head + "'%s' is theirs to do (which game runs is the user's): ask the user (a game of "
+                          "your own: launch --owner ROLE once this one is quit)" % cmd)
     elif cmd in COOP_NOT_SENT:
-        raise CoopRefused(head + "'%s' is not sent in coop (mod.io and the My Mods page are no shared game); end "
-                          "coop first (coop end)" % cmd)
+        raise CoopRefused(head + "'%s' is not sent to a shared game (mod.io and the My Mods page are no game to "
+                          "share): run it on a game launched with --owner ROLE" % cmd)
     count = not test and cmd not in COOP_UNCOUNTED and args.get("dryRun") is not True
-    return {"coop": {"with": who, "save": save, "testSave": test}, "count": count}
+    return {"shared": {"by": OWNER, "save": save, "testSave": test}, "count": count}
 
 
 # The debug commands: they change the save's contents as no player can. They go as any command (some to test saves
@@ -1606,11 +1621,13 @@ def note_save_change(cmd, args, res):
 
 
 def check_game_owner(cmd, args=None, pids=None):
-    """Before a game-changing command: refuses it (OwnerRefused, nothing sent) unless the running game is the one
-    this --owner started through tf3ctl (2026-11-23: a script left running after a crash sent save and quit to the
-    game another client had started meanwhile). Returns None when it may go, or, with --other-owner-ok, a note of
-    whose game it went to. While a coop mark names this --owner, coop_check decides instead (--other-owner-ok does
-    not widen it). No game process: nothing to protect, and send says where the game is."""
+    """Before a game-changing command: refuses it (OwnerRefused, nothing sent) when another role occupies the
+    running game, i.e. a client started it through tf3ctl with an --owner that is not one of humanOwners
+    (2026-11-23: a script left running after a crash sent save and quit to the game another client had started
+    meanwhile). Returns None when it may go (the game is this owner's), or, with --other-owner-ok, a note of whose
+    game it went to. A game no role occupies is shared (D-20261130-13): shared_check decides for every client, with
+    or without --owner (--other-owner-ok does not widen it). An old coop mark in the record changes nothing. No game
+    process: nothing to protect, and send says where the game is."""
     if not changes_game(cmd, args):
         return None
     pids = game_pids() if pids is None else pids  # send passes the processes it looked at
@@ -1622,41 +1639,22 @@ def check_game_owner(cmd, args=None, pids=None):
         # commands a test step or another caller sends without main)
         if adopt_launching(pids) is not None:
             rec, why = read_launched()
-    coop = active_coop(rec, pids) if rec else None
-    if coop is not None and OWNER and OWNER in coop_with(coop):
-        return coop_check(cmd, args, coop)
-    refusal = coop_mark_refusal(cmd, rec, pids) if rec else None
-    if refusal is not None:
-        raise refusal  # --other-owner-ok does not send it either
-    if not CONFIG["ownerCheck"]:
-        return None  # one client, or clients that keep out of each other's way themselves
-    if rec is None:
-        problem = ("%s: the running game (pid %s) was not started by tf3ctl with an --owner (started from Steam "
-                   "by a person?)" % (why, ", ".join(map(str, pids))))
-        whose = "none"
-    elif rec["pid"] not in pids:
-        problem = ("the launch record names pid %d (owner %s), but the running game is pid %s: it was started "
-                   "outside tf3ctl (from Steam by a person?)" % (rec["pid"], rec["owner"] or "none",
-                                                               ", ".join(map(str, pids))))
-        whose = "none"
-    elif rec["owner"] is None:
-        state, _ = coop_mark(rec, pids)
-        problem = ("the running game (pid %d) was started by a person, and its coop mark %s"
-                   % (rec["pid"], "names %s" % ", ".join(coop_with(coop)) if coop else
-                      "is %s, so the user may still be playing" % state if state else "has ended"))
-        whose = "none"
-    elif not OWNER:
-        problem = "the running game was started by %s, and this command has no --owner" % rec["owner"]
-        whose = rec["owner"]
-    elif rec["owner"] != OWNER:
-        problem = "the running game was started by %s, not by %s" % (rec["owner"], OWNER)
-        whose = rec["owner"]
+    # a launch still under way counts as its owner's before the shared path is looked at (as a written record)
+    rec, why = running_launch_record(pids)
+    access = game_access(rec, pids)
+    if access == "own":
+        return None  # this owner's game, or ownerCheck off (clients that keep out of each other's way themselves)
+    if access == "shared":
+        return shared_check(cmd, args)
+    owner = rec["owner"]
+    by = ("is being launched by %s (its launch waits for the main menu)" % owner if rec.get("launching")
+          else "was started by %s" % owner)
+    if not OWNER:
+        problem = "the running game %s, and this command has no --owner" % by
     else:
-        return None
+        problem = "the running game %s, not by %s" % (by, OWNER)
     if OTHER_OWNER_OK:
-        note = {"launchedBy": whose, "why": problem, "owner": OWNER}
-        if coop is not None:
-            problem += " (the user is playing it in coop with %s)" % ", ".join(coop_with(coop))
+        note = {"launchedBy": owner, "why": problem, "owner": OWNER}
         print("warning: --other-owner-ok: '%s' sent although %s" % (cmd, problem), file=sys.stderr)
         return note
     raise OwnerRefused("refused '%s', nothing sent: %s. Only the owner who started the game changes it; ask the "
@@ -1668,8 +1666,8 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
     other = check_game_owner(cmd, args, pids=running)  # before anything is written to the exchange folder
     # the processes that check saw: a command waiting for its pickup moves only to their probes (follow_stamp)
     game = {p: process_start(p) for p in running}
-    # (road --ignore-errors, running-costs writes, lights --off, stop --remove, eval --write: a test save, or this
-    # owner's coop)
+    # (road --ignore-errors, running-costs writes, lights --off, stop --remove, eval --write: a test save, or a
+    # shared game)
     test_save = test_save_checks(cmd, args)
     user_save_check(cmd, args, other)  # (save: never to a userSaves name; the mod checks it again)
     folder = folder or exchange_dir()
@@ -1680,11 +1678,12 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
         # the mod checks the name again, by the same rules (the configuration's: the mod cannot read the file)
         args["_testSave"] = test_save
         args["_testSaveRules"] = test_save_rules()
-        if isinstance(other, dict) and other.get("coop") is not None:
-            # this owner's coop (coop_check passed it): the mod lets it go to any save, as the tool did
-            args["_coop"] = OWNER
+        if isinstance(other, dict) and other.get("shared") is not None:
+            # a shared game (shared_check passed it): the mod lets it go to any save, as the tool did (the mod's
+            # coop rule: any non-blank name)
+            args["_coop"] = OWNER or SHARED_MARK
             if cmd == "evalWrite" and USER_ASKED:
-                args["_userAsked"] = True  # coop_check let it go to a person's save: the mod checks it again
+                args["_userAsked"] = True  # shared_check let it go to a person's save: the mod checks it again
     if cmd == "save":
         args["_testSaveRules"] = test_save_rules()  # the mod refuses a userSaves name again
     if cmd in MODHUB_COMMANDS:
@@ -1711,7 +1710,7 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
             if cmd in CHANGES_GAME:
                 note_activity(folder, OWNER, cmd)  # only commands the mod really took
             if other and other.get("count"):
-                coop_note_change()  # a person's game changed: status and coop end say so
+                shared_note_change()  # a person's game changed: status and coop end say so
         except ToolError as e:
             # withdraw it: a mod that wakes up later must not run a command reported as failed (a load twice);
             # where it was written, where wait_pickup moved it, and at the newest probe as before
@@ -1725,8 +1724,8 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
         res = wait_answer(folder, cid, timeout, final_tag, on_progress)
         if other and other.get("launchedBy") and isinstance(res, dict):
             res["otherOwnerOk"] = other
-        elif other and other.get("coop") and isinstance(res, dict):
-            res["coop"] = other["coop"]
+        elif other and other.get("shared") and isinstance(res, dict):
+            res["shared"] = other["shared"]
         return note_save_change(cmd, args, res)
     finally:
         if final_tag is None:
@@ -2471,7 +2470,7 @@ def set_launched_purpose(purpose):
             if rec is None or rec["pid"] not in game_pids():
                 return None
             rec = dict(rec, purpose=purpose)
-            if rec["owner"] is None:  # a person's game shared through coop: the record names no owner
+            if rec["owner"] is None:  # a shared game's record may name no owner
                 rec = {k: v for k, v in rec.items() if k != "owner"}
             return _write_record(rec)
     except OSError as e:
@@ -2976,51 +2975,31 @@ def launched_lock():
         yield
 
 
-def _clock(t):
-    return time.strftime("%H:%M", time.localtime(t))
+def shared_count(rec):
+    """How many changes clients made to a person's game, as the record counts them (sharedChanges), else 0."""
+    n = rec.get("sharedChanges") if isinstance(rec, dict) else None
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
 
 
-def coop_summary(rec, pids, now=None, ending=False):
-    """status / coop start / coop end: the coop mark of the running game as one line (text, and textJa for the
-    person), or None when the record has none for this game."""
-    now = time.time() if now is None else now
-    state, why = coop_mark(rec, pids, now)
-    if state is None:
+def shared_summary(rec, pids, ending=False):
+    """status / coop start / coop end: the running game as shared (no role occupies it, D-20261130-13) in one line
+    (text, and textJa for the person), or None when it is not shared (ownerCheck off, another role's game, no game).
+    ending (coop end): the line says how to go back when clients changed the game."""
+    if not CONFIG["ownerCheck"] or not pids or occupant(rec, pids) is not None:
         return None
-    c = rec["coop"] if isinstance(rec["coop"], dict) else {}
-    active = state == "active" and not ending
-    who = ", ".join(coop_with(c)) or "?"
-    until = c.get("until") if state != "invalid" else now
+    mine = rec if rec is not None and rec.get("pid") in pids else None
     save = loaded_save()
-    since = c.get("since")
-    since = since if isinstance(since, (int, float)) and not isinstance(since, bool) and math.isfinite(since) else None
-    reason = c.get("reason") if isinstance(c.get("reason"), str) else None
-    # strict JSON out: a malformed mark's values written by another tool (NaN) are not passed on
-    out = {"active": active, "with": who, "reason": reason, "since": since, "until": until,
-           "minutesLeft": max(0, int((until - now) // 60)) if active else 0, "save": save,
-           "testSave": is_test_save(save)}
-    if active:
-        text = "coop with %s until %s (%d min left): %s" % (who, _clock(until), out["minutesLeft"], reason)
-        ja = "共同作業中（%s、%s まで、残り %d 分）: %s" % (who, _clock(until), out["minutesLeft"], reason)
-    elif state == "expired" and not ending:
-        out["expired"] = True
-        text = ("coop with %s expired at %s: its game-changing commands are refused (the user may still be "
-                "playing); coop start extends it, coop end finishes it" % (who, _clock(until)))
-        ja = ("共同作業（%s）の期限（%s）が切れました。ゲームを変える命令は断ります。続けるなら coop start で延ばし、"
-              "終えるなら coop end" % (who, _clock(until)))
-    elif state == "invalid" and not ending:
-        out.update(invalid=True, why=why)
-        text = ("the coop mark is malformed (%s): game-changing commands of its launcher and client are refused; "
-                "coop end removes it, coop start writes it anew" % why)
-        ja = "共同作業の印の形が壊れています（%s）。ゲームを変える命令は断ります。coop end で消すか、coop start で書き直してください" % why
-    else:
-        text = "coop with %s %s" % (who, "ended now" if ending else "ended at %s" % _clock(until))
-        ja = "共同作業（%s）は%s" % (who, "終わりました" if ending else " %s に終わりました" % _clock(until))
-    n = c.get("changes") if isinstance(c.get("changes"), int) else 0
-    if c.get("modified"):
-        out.update(modified=True, changes=n)
-        text += "; this game was changed during coop (%d times): saving keeps the changes" % n
-        ja += "。このゲームは共同作業で変更されています（%d 回）。保存すると変更が残ります" % n
+    by = None
+    if mine is not None:
+        by = mine.get("launchedBy") if isinstance(mine.get("launchedBy"), str) else mine.get("owner")
+    n = shared_count(mine)
+    out = {"occupied": False, "launchedBy": by, "changes": n, "save": save, "testSave": is_test_save(save)}
+    text = "shared: no role occupies the running game (D-20261130-13)"
+    ja = "共有: どの担当も、このゲームを占有していません（D-20261130-13）"
+    if n:
+        out["modified"] = True
+        text += "; clients changed this game %d times: saving keeps the changes" % n
+        ja += "。担当がこのゲームを %d 回変更しました。保存すると変更が残ります" % n
         if ending:
             text += (". The autosave (every 10 minutes) has the changed game: to go back, do not save, and load a "
                      "named save again")
@@ -3029,114 +3008,111 @@ def coop_summary(rec, pids, now=None, ending=False):
     return out
 
 
-def coop_args(minutes, reason):
-    """The checked (minutes, reason) of coop start / launch --coop, else ToolError."""
-    reason = (reason or "").strip()
-    if not reason or len(reason) > COOP_REASON_MAX:
-        raise ToolError("coop needs --reason: what the user and the client do together (1-%d characters)"
-                        % COOP_REASON_MAX)
-    if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= COOP_MINUTES_MAX:
-        raise ToolError("--minutes must be 1-%d" % COOP_MINUTES_MAX)
-    return minutes, reason
-
-
-def coop_start(minutes, reason, now=None):
-    """Puts a coop mark for this --owner on the running game: the game this owner started, or a game a person
-    started (no record of a running game, or one without an owner). Never on another owner's game, nor while
-    another client's coop mark counts."""
-    now = int(time.time() if now is None else now)
-    if not OWNER:
-        raise ToolError("coop start needs --owner: the client that shares the game with the user")
-    minutes, reason = coop_args(minutes, reason)
-    pids = game_pids()
-    if not pids:
-        raise ToolError("no game is running to share (launch --coop starts one and shares it)")
-    try:
-        with launched_lock():
-            rec, _ = read_launched()
-            old = None
-            if rec is not None and rec["pid"] in pids:
-                if rec["owner"] is not None and rec["owner"] != OWNER:
-                    raise OwnerRefused("refused 'coop start', nothing changed: the running game was started by %s, "
-                                       "not by %s; coop goes on the game this owner started or on one a person "
-                                       "started (--other-owner-ok does not change that)" % (rec["owner"], OWNER))
-                cur = active_coop(rec, pids, now)
-                if cur is not None and OWNER not in coop_with(cur):
-                    raise OwnerRefused("refused 'coop start', nothing changed: the game is shared with %s until %s "
-                                       "(coop end first)" % (", ".join(coop_with(cur)), _clock(cur["until"])))
-                old = rec.get("coop") if isinstance(rec.get("coop"), dict) else None
-                if old is None and isinstance(rec.get("coopChanges"), int) and rec["coopChanges"] > 0:
-                    old = {"modified": True, "changes": rec["coopChanges"]}  # an earlier coop on this game
-                record = {k: v for k, v in rec.items() if k not in ("coop", "coopChanges")
-                          and not (k == "owner" and v is None)}
-            else:
-                # a game a person started: the record names no owner, only the coop mark
-                record = {"v": 1, "pid": int(launched_pid()), "started_at": now, "cmd": "coop"}
-            mark = {"with": OWNER, "reason": reason, "since": now, "until": now + minutes * 60}
-            if old and old.get("modified"):  # the same game, still changed by an earlier coop
-                mark.update(modified=True, changes=old.get("changes") if isinstance(old.get("changes"), int) else 0)
-            record["coop"] = mark
-            path = _write_record(record)
-    except OSError as e:
-        raise ToolError("coop start: could not write the launch record %s: %s" % (launched_path(), e))
-    return {"ok": True, "coop": coop_summary(record, pids, now), "launchedFile": path}
-
-
-def coop_end(now=None):
-    """Removes the coop mark (the rest of the record stays). Anybody may: it only takes rights away."""
-    try:
-        with launched_lock():
-            rec, why = read_launched()
-            if rec is None or "coop" not in rec:
-                return {"ok": True, "note": "no coop mark (%s)" % (why or "the record has none")}
-            summary = coop_summary(rec, game_pids(), now, ending=True)
-            record = {k: v for k, v in rec.items() if k != "coop" and not (k == "owner" and v is None)}
-            c = rec["coop"] if isinstance(rec["coop"], dict) else {}  # a malformed mark goes too
-            if c.get("modified") and isinstance(c.get("changes"), int):
-                # the game stays changed: a later coop start on it says so again
-                record["coopChanges"] = c["changes"]
-            path = _write_record(record)
-    except OSError as e:
-        raise ToolError("coop end: could not change the launch record %s: %s" % (launched_path(), e))
-    out = {"ok": True, "ended": rec["coop"], "launchedFile": path}
-    if summary:
-        out["coop"] = summary
+def coop_gone(out):
+    """coop start / end and launch --coop: the note that they are not needed any more, in the answer and on
+    stderr."""
+    print("note: coop " + COOP_GONE_NOTE, file=sys.stderr)
+    out.update(coopNote=COOP_GONE_NOTE, coopNoteJa=COOP_GONE_NOTE_JA)
     return out
 
 
-def coop_note_change():
-    """After the mod took a coop client's command that changes a person's game: "modified" and the count in the
-    coop mark. Advisory: a failure only warns."""
+def coop_start():
+    """Harmless since D-20261130-13: a game no role occupies is always shared, so there is no mark to write. Says
+    so (exit 0), with the shared game's line when there is one; nothing changes."""
+    out = {"ok": True}
+    with contextlib.suppress(Exception):
+        pids = game_pids()
+        rec, _ = running_launch_record(pids)
+        summary = shared_summary(rec, pids)
+        if summary:
+            out["shared"] = summary
+    return coop_gone(out)
+
+
+def hands_back(rec, pids):
+    """True when this --owner is the launchedBy of the running game's shared record (launch --coop) and a role (not
+    one of humanOwners): its coop end takes the game back."""
+    return bool(CONFIG["ownerCheck"] and OWNER and OWNER not in human_owners() and rec is not None
+                and rec.get("pid") in pids and occupant(rec, pids) is None and rec.get("launchedBy") == OWNER)
+
+
+def coop_end():
+    """Since D-20261130-13 coop end writes no mark: it says what clients changed on the shared game (saving keeps
+    it; how to go back) and puts the count back to 0, so the next round of changes is counted anew. An old coop
+    mark (coop, coopChanges) goes from the record too. Sent by the role that started the game with launch --coop
+    (its launchedBy), it also takes the game back: the record's owner becomes that role again (launchedBy kept), so
+    that it can quit the game once the person is done (coop end, quit, then say the game is free). From anyone
+    else nothing more. Exit 0, with the "no longer needed" note."""
+    out = {"ok": True}
     try:
         with launched_lock():
             rec, _ = read_launched()
-            c = rec.get("coop") if rec else None
-            if not isinstance(c, dict):
-                return
-            c["modified"] = True
-            c["changes"] = (c.get("changes") if isinstance(c.get("changes"), int) else 0) + 1
-            if rec["owner"] is None:
-                rec = {k: v for k, v in rec.items() if k != "owner"}
-            _write_record(rec)
+            pids = game_pids()
+            summary = shared_summary(rec, pids, ending=True)
+            if summary:
+                out["shared"] = summary
+            back = hands_back(rec, pids)
+            if back or (rec is not None and any(k in rec for k in ("coop", "coopChanges", "sharedChanges"))):
+                record = {k: v for k, v in rec.items() if k not in ("coop", "coopChanges", "sharedChanges")}
+                if back:
+                    record["owner"] = OWNER
+                    out["reoccupied"] = OWNER
+                    print("note: coop end: the game is %s's again (its launch --coop): it may quit it now" % OWNER,
+                          file=sys.stderr)
+                out["launchedFile"] = write_running_record(record)
     except OSError as e:
-        print("warning: could not count the change in the coop mark: %s" % e, file=sys.stderr)
+        raise ToolError("coop end: could not change the launch record %s: %s" % (launched_path(), e))
+    return coop_gone(out)
 
 
-def coop_note():
-    """For status: {"coop": one line of the running game's coop mark} while there is one, else {}. Never raises."""
+def shared_note_change():
+    """After the mod took a client's command that changes a person's game on a shared game: the count
+    (sharedChanges) in the running game's record, which is written without an owner when the game has none (a game
+    a person started). Advisory: a failure only warns."""
     try:
-        rec, _ = read_launched()
-        summary = coop_summary(rec, game_pids()) if rec else None
-        return {"coop": summary} if summary else {}
+        pids = game_pids()
+        if not pids:
+            return
+        with launched_lock():
+            rec = running_record(pids)
+            write_running_record(dict(rec, sharedChanges=shared_count(rec) + 1))
+    except OSError as e:
+        print("warning: could not count the change in the launch record: %s" % e, file=sys.stderr)
+
+
+def shared_note():
+    """For status: {"shared": one line} while the running game is shared, else {}. Never raises."""
+    try:
+        pids = game_pids()
+        rec, _ = running_launch_record(pids)
+        summary = shared_summary(rec, pids)
+        return {"shared": summary} if summary else {}
     except Exception:
         return {}
 
 
+def unoccupy_launched(launched_by):
+    """launch --coop, after its load: the record of the game it started loses its owner and keeps who ran it as
+    "launchedBy", so that no role occupies the game (D-20261130-13). Returns the path written, else None (a failure
+    is a warning)."""
+    try:
+        with launched_lock():
+            rec, _ = read_launched()
+            if rec is None or rec["pid"] not in game_pids():
+                return None
+            record = {k: v for k, v in rec.items() if k not in ("owner", "coop", "coopChanges")}
+            if launched_by:
+                record["launchedBy"] = launched_by
+            return _write_record(record)
+    except OSError as e:
+        print("warning: could not take the owner out of the launch record %s: %s" % (launched_path(), e),
+              file=sys.stderr)
+        return None
+
+
 def cmd_coop(ns):
-    if not CONFIG["coop"]:
-        raise config_needed("coop", "coop")
     if ns.coop_action == "start":
-        return coop_start(ns.minutes, ns.reason)
+        return coop_start()
     return coop_end()
 
 
@@ -3669,13 +3645,7 @@ def start_args(ns):
 
 def cmd_start(ns, restart):
     plan = start_args(ns)  # refused before anything is quit
-    coop = getattr(ns, "coop", False)
-    if coop and not CONFIG["coop"]:
-        raise config_needed("launch --coop", "coop")
-    if coop and not OWNER:
-        raise ToolError("launch --coop needs --owner (the client that shares the game with the user)")
-    if coop:
-        coop_args(ns.minutes, ns.reason)  # before anything is started
+    coop = getattr(ns, "coop", False)  # D-20261130-13: the game starts shared (no role occupies it)
     if plan and not OWNER and not OTHER_OWNER_OK and CONFIG["ownerCheck"]:
         # without an owner there is no launch record, so the --load / --new after the launch would be refused
         raise OwnerRefused("refused '%s --%s', nothing started: give --owner, so that the %s after the launch goes "
@@ -3763,17 +3733,26 @@ def _cmd_start_after_quit(ns, restart, plan, coop, lang, out, end_quit):
         print("error: " + out["error"], file=sys.stderr)
         return out
     if plan:
-        res = replace_game(plan[0], plan[1], False, ns.timeout,
-                           company_init=not getattr(ns, "no_company_init", False))
+        global SELF_LAUNCHED_PID
+        # launch --owner <a person's name> --load X: the load is this launch's own step, before the game is handed
+        # over; only then does such an --owner have the record owner's rights (game_access)
+        SELF_LAUNCHED_PID = out["launchedFile"].get("pid") if out["launchedFile"].get("written") else None
+        try:
+            res = replace_game(plan[0], plan[1], False, ns.timeout,
+                               company_init=not getattr(ns, "no_company_init", False))
+        finally:
+            SELF_LAUNCHED_PID = None
         out[plan[0]] = res
         out["ok"] = bool(res.get("ok"))
         if res.get("note"):
             out["note"] = res["note"]
-    if coop and out["ok"] and out["launchedFile"].get("written"):
-        # after the load: coop itself refuses a load
-        out["coop"] = coop_start(ns.minutes, ns.reason)["coop"]
-    elif coop:
-        out["coopNote"] = "coop was not started (the start or the load failed, or no launch record)"
+    if coop:
+        # after the load (a shared game refuses a load): the record keeps who ran it, but no owner, whether the
+        # load went or not, so the game is no role's
+        if out["launchedFile"].get("written"):
+            path = unoccupy_launched(OWNER)
+            out["launchedFile"] = dict(out["launchedFile"], owner=None, launchedBy=OWNER, shared=bool(path))
+        coop_gone(out)
     return out
 
 
@@ -4280,7 +4259,7 @@ def road_inspect_args(ns):
 
 
 def lights_args(ns):
-    """lights --node ID --off [--dry-run]: lightsOff's args (send checks the loaded save and coop: lights_check)."""
+    """lights --node ID --off [--dry-run]: lightsOff's args (send checks the loaded save and sharing: lights_check)."""
     if not ns.off:
         raise ToolError("lights needs --off (taking a junction's traffic light off is all it does; road "
                         "--inspect-node reads one)")
@@ -4293,7 +4272,7 @@ def lights_args(ns):
 
 
 def stop_args(ns):
-    """stop --remove ID [--dry-run [--engine-check]]: stopRemove's args (send checks the loaded save and coop:
+    """stop --remove ID [--dry-run [--engine-check]]: stopRemove's args (send checks the loaded save and sharing:
     stop_remove_check)."""
     if ns.remove < 0:
         raise ToolError("--remove must be a road stop's or a station group's entity id (0 or more)")
@@ -4359,7 +4338,7 @@ def road_args(ns):
     if getattr(ns, "remove_buildings", False):
         args["removeBuildings"] = True
     if getattr(ns, "ignore_errors", False):
-        # (send checks the loaded save and coop: ignore_errors_check)
+        # (send checks the loaded save and sharing: ignore_errors_check)
         args["ignoreErrors"] = True
         if ns.dry_run:
             args["engineCheck"] = True  # a forced dry run asks the engine what it would have refused; builds nothing
@@ -6384,7 +6363,7 @@ def mod_call_args(ns):
 def cmd_mod(ns):
     """Another mod's commands. A command runs as modRead first: the mod runs it there only when the mod tagged it
     reads, and otherwise answers needsChange without running anything; it then goes again as modChange, a command
-    in CHANGES_GAME, so the owner check (and coop) decide over it as over every game-changing command. With
+    in CHANGES_GAME, so the owner check (and sharing) decide over it as over every game-changing command. With
     --read-only it is not sent again: NotReadOnly instead, so a caller (or a guard) can count on a read."""
     wire, args = mod_call_args(ns)
     if wire == "modList":
@@ -6443,7 +6422,7 @@ def eval_args(ns):
 def cmd_eval(ns):
     """eval: Lua code in the running game, and its value back. Only with "eval": true in the configuration file.
     Without --write the mod runs it in an environment without the entry points that write or send (read only, any
-    save); --write runs it with every global (a test save, or any save in this owner's coop; save entry points
+    save); --write runs it with every global (a test save, or any save on a shared game; save entry points
     replaced). --gs runs it in the probe's game script instead of the GUI's Lua state."""
     if not CONFIG["eval"]:
         raise config_needed("eval (any Lua code sent into the running game)", "eval")
@@ -7396,18 +7375,18 @@ def make_parser():
     s.add_argument("speed", type=int)
     s.add_argument("--force", action="store_true", help="above the game's estimate of what it can sustain")
     s.add_argument("--user-asked", action="store_true", help="no effect here (kept for old scripts): during "
-                   "coop it goes without it, since 2026-11-26; it counts only for save and eval --write")
+                   "a shared game it goes without it, since 2026-11-26; it counts only for save and eval --write")
     cs = sub.add_parser("calendar-speed", help="read (no value) or set the base's calendar speed slider (0.25x-4x)")
     cs.add_argument("factor", nargs="?", type=float, help="one of the slider's steps: 0 (paused), 0.25, 0.5, 1, 2, 4")
     cs.add_argument("--millis-per-day", type=int, help="the engine's value itself: game ms per calendar day (0: paused)")
     cs.add_argument("--user-asked", action="store_true", help="no effect here (kept for old scripts): during "
-                   "coop it goes without it, since 2026-11-26; it counts only for save and eval --write")
+                   "a shared game it goes without it, since 2026-11-26; it counts only for save and eval --write")
     pz = sub.add_parser("pause")
     pz.add_argument("--user-asked", action="store_true", help="no effect here (kept for old scripts): during "
-                   "coop it goes without it, since 2026-11-26; it counts only for save and eval --write")
+                   "a shared game it goes without it, since 2026-11-26; it counts only for save and eval --write")
     r = sub.add_parser("run")
     r.add_argument("--user-asked", action="store_true", help="no effect here (kept for old scripts): during "
-                   "coop it goes without it, since 2026-11-26; it counts only for save and eval --write")
+                   "a shared game it goes without it, since 2026-11-26; it counts only for save and eval --write")
     g = r.add_mutually_exclusive_group(required=True)
     g.add_argument("--days", type=int)
     g.add_argument("--months", type=int)
@@ -7573,7 +7552,7 @@ def make_parser():
                     "(the build sent with the engine's ignoreErrors on: built past its non-critical errors; its API "
                     "says a critical one still refuses it). Refused unless the loaded save is a test save's (the "
                     "configuration's testSavePrefixes, probe-* by default, and not in its userSaves; a new game has no name: save it as "
-                    "probe-... and load that), unless this owner's coop is on (any save then). The probe's own checks (junction set-ups) still "
+                    "probe-... and load that), unless the game is shared (any save then). The probe's own checks (junction set-ups) still "
                     "refuse. The answer: ignoredErrors, and unforced (the errors a build without it would be refused "
                     "for). With --dry-run: the engine is asked, nothing is built")
     rd.add_argument("--tangent-from", metavar="DX,DY", help="a curved piece: the way the road leaves the from end "
@@ -7630,7 +7609,7 @@ def make_parser():
                     "(namedNodes)" % TRACK_BATCH_MAX)
     li = sub.add_parser("lights", help="changes the save's contents (saving keeps it); take a road junction's traffic light off, as the node's window does it "
                         "(trafficLightPreference NO, sent with createTrafficLightProposal): road does not join a node "
-                        "with traffic lights. Test saves only, or any save in this owner's coop (changes the game)")
+                        "with traffic lights. Test saves only, or any save on a shared game (changes the game)")
     li.add_argument("--node", type=int, required=True, metavar="ID", help="the junction's node (road --inspect-node "
                     "shows its trafficLightPreference); more than two street pieces must meet there, and it must not "
                     "be a construction's")
@@ -7640,7 +7619,7 @@ def make_parser():
     so = sub.add_parser("stop", help="changes the save's contents (saving keeps it); take a road stop (a bus or tram "
                         "stop: a station standing on a street piece) off its street, or every stop of a station "
                         "group: the piece is removed and laid again as it was without them. Refused while a line "
-                        "stops there. Test saves only, or any save in this owner's coop (changes the game). Not "
+                        "stops there. Test saves only, or any save on a shared game (changes the game). Not "
                         "checked in a game yet")
     so.add_argument("--remove", type=int, required=True, metavar="ID", help="the stop's station entity, or its "
                     "station group (a two-sided stop's group: both sides go); a station of a construction (a "
@@ -7774,11 +7753,11 @@ def make_parser():
         st.add_argument("--lang", metavar="CODE", help="start in this language (de, en, ja, ...): profile.lua is "
                         "changed for the start and put back after quit or before the next launch / restart")
         if name == "launch":
-            st.add_argument("--coop", action="store_true", help="share the game with the user once started (and "
-                            "loaded): coop start for --owner")
-            st.add_argument("--reason", help="with --coop: what the user and the client do together")
-            st.add_argument("--minutes", type=int, default=60, help="with --coop: how long (1-%d, default 60)"
-                            % COOP_MINUTES_MAX)
+            st.add_argument("--coop", action="store_true", help="start the game unoccupied (no role owns it, "
+                            "the launch record keeps --owner as launchedBy): every client may then use it as shared "
+                            "(D-20261130-13); coop end from this --owner takes it back")
+            st.add_argument("--reason", help="no effect (kept for old scripts)")
+            st.add_argument("--minutes", type=int, default=60, help="no effect (kept for old scripts)")
         if name == "restart":
             st.add_argument("--quit-timeout", type=float, default=QUIT_TIMEOUT_SEC)
             st.add_argument("--no-kill", action="store_true", help="give up instead of SIGKILL when it does not quit")
@@ -7911,7 +7890,7 @@ def make_parser():
                     "that timed out, whose event may still run): it resets the company's progression")
     rc = sub.add_parser("running-costs", help="(its writes change the game as no player can, for the rest of the session) a vehicle model's running-cost fields (metadata.cost and "
                         ".maintenance) and its vehicles' running cost per year; read only, unless a --set-* / "
-                        "--scale-* writes (test saves only, or any in this owner's coop: it rewrites the model for the rest of the "
+                        "--scale-* writes (test saves only, or any on a shared game: it rewrites the model for the rest of the "
                         "session, to see whether the engine bills the new value)")
     rc.add_argument("--model", required=True, help="an id, a file name or a part of it (models --grep lists them)")
     rc.add_argument("--set-running", type=float, metavar="X", help="write maintenance.runningCosts = X")
@@ -8110,22 +8089,22 @@ def make_parser():
                         "read its value (as JSON) and print output back. Read only: the code runs in an environment "
                         "without api.cmd, api.gui, app, game, io and the functions under api named as writers (a "
                         "userdata's own methods are not covered), on any save. --write: with every global, on test "
-                        "saves only (in this owner's coop any save, a person's with --user-asked); the save entry "
+                        "saves only (on a shared game any save, a person's with --user-asked); the save entry "
                         "points raise")
     ev.add_argument("code", nargs="?", help="the code: an expression ('api.engine.getComponent(1, 1)') or "
                     "statements ending in return")
     ev.add_argument("--file", help="read the code from this file instead")
     ev.add_argument("--write", action="store_true", help="changes the save's contents (saving keeps it); run with "
-                    "every global (test saves only; in this owner's coop any save, a person's with --user-asked)")
+                    "every global (test saves only; on a shared game any save, a person's with --user-asked)")
     ev.add_argument("--gs", action="store_true", help="run in the probe's game script (needs the mod setting "
                     "gameScript: --param hummer_remote_probe:gameScript=2 at launch / load) instead of the GUI's "
                     "Lua state")
     ev.add_argument("--depth", type=int, help="table levels in the answer (default 6, 1-%d)" % EVAL_DEPTH_MAX)
     ev.add_argument("--max-chars", type=int, help="characters of JSON in the answer (default 200000, %d-%d)"
                     % (EVAL_CHARS_MIN, EVAL_CHARS_MAX))
-    ev.add_argument("--user-asked", action="store_true", help="during coop with a person's save loaded: eval "
+    ev.add_argument("--user-asked", action="store_true", help="on a shared game with a person's save loaded: eval "
                     "--write, only when the user asked for it (its code could reach the real save); test saves and "
-                    "outside coop need none")
+                    "occupied games need none")
     mh = sub.add_parser("modhub", help="My Mods (the staging area) from the main menu: status, validate, publish "
                                        "(one new mod, or an update of one on mod.io)")
     msub = mh.add_subparsers(dest="action", required=True)
@@ -8165,16 +8144,16 @@ def make_parser():
     v = sub.add_parser("save")
     v.add_argument("name", help="the save's name, never one of userSaves in the configuration file; after road "
                    "--ignore-errors in this run of the game, only " + FORCED_SAVE_PREFIX + "* names")
-    v.add_argument("--user-asked", action="store_true", help="during coop with a person's save loaded: save to a "
+    v.add_argument("--user-asked", action="store_true", help="on a shared game with a person's save loaded: save to a "
                    "new test save's name, only when the user asked for it")
-    cp = sub.add_parser("coop", help="share the running game with the user: the --owner client may send any "
-                        "command but quit, load, newgame and modhub, and saves only to a test save's name")
+    cp = sub.add_parser("coop", help="no longer needed (D-20261130-13): games no role occupies are always shared. "
+                        "start: harmless, shows the shared game's change count; end: shows it and resets it")
     cps = cp.add_subparsers(dest="coop_action", required=True)
-    cst = cps.add_parser("start", help="put the coop mark for --owner on the running game (this owner's, or one a "
-                         "person started)")
-    cst.add_argument("--minutes", type=int, default=60, help="how long it counts (1-%d, default 60)" % COOP_MINUTES_MAX)
-    cst.add_argument("--reason", required=True, help="what the user and the client do together")
-    cps.add_parser("end", help="remove the coop mark (says whether the game was changed during coop)")
+    cst = cps.add_parser("start", help="harmless: prints the note and the shared game's change count")
+    cst.add_argument("--minutes", type=int, default=60, help="no effect (kept for old scripts)")
+    cst.add_argument("--reason", help="no effect (kept for old scripts)")
+    cps.add_parser("end", help="says whether the shared game was changed (and how to go back), then resets the count; "
+                   "from the client that ran launch --coop, also takes that game back so it may quit it")
     stp = sub.add_parser("state", help="where the game is (menu, loading, ...), from its log; needs no mod")
     stp.add_argument("--crashed", action="store_true",
                      help="print nothing; exit 0 only when the game sits in its Fatal Error dialog after a crash "
@@ -8303,7 +8282,7 @@ def main(argv=None):
                 # the probe of a crashed game never answers: say so now, not after the pickup timeout
                 print("error: " + st["text"], file=sys.stderr)
                 show(dict({"ok": False, "error": st["text"], "gameState": "crashed", "crash": st["crash"],
-                           "log": st["log"]}, **config_note(), **profile_note(), **coop_note(), **forced_note(),
+                           "log": st["log"]}, **config_note(), **profile_note(), **shared_note(), **forced_note(),
                           **launching_note()))
                 return 3
             res = send("status")
@@ -8311,7 +8290,7 @@ def main(argv=None):
                 res["gameState"] = "running"  # the probe answered
                 res.update(config_note())
                 res.update(profile_note())
-                res.update(coop_note())
+                res.update(shared_note())
                 res.update(forced_note())
                 res.update(launching_note())
         elif ns.cmd == "poll":
@@ -8520,7 +8499,7 @@ def main(argv=None):
     except GameNotReady as e:
         print("error: " + str(e), file=sys.stderr)
         out = {"ok": False, "error": str(e), "gameState": e.state}
-        show(dict(out, **config_note(), **profile_note(), **coop_note(), **forced_note(), **launching_note())
+        show(dict(out, **config_note(), **profile_note(), **shared_note(), **forced_note(), **launching_note())
              if ns.cmd == "status" else out)
         return 3
     except ToolError as e:

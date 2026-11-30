@@ -228,13 +228,13 @@ class BrokenScenarioTest(Base):
         self.broken({"steps": [{"cmd": "vehicles --every 5"}]}, "--every needs --count")
 
     def test_coop_kill_and_close_all_refused(self):
-        # a scenario runs unattended: it cannot loosen the checks (coop) or SIGKILL the game
-        self.broken({"steps": [{"cmd": "coop start --reason x"}]}, "coop start is not run")
-        self.broken({"steps": [{"cmd": "launch --new --coop --reason x"}]}, "--coop starts coop")
+        # a scenario runs unattended: it cannot start a shared game (launch --coop, D-20261130-13) or SIGKILL the
+        # game; coop start only prints a note since then, so it may run
+        self.broken({"steps": [{"cmd": "launch --new --coop --reason x"}]}, "--coop starts a shared game")
         self.broken({"steps": [{"cmd": "quit --kill"}]}, "--kill sends SIGKILL")
         self.broken({"steps": [{"cmd": "restart --load probe-x"}]}, "restart needs --no-kill")
         self.broken({"steps": [{"cmd": "window --close-all"}]}, "--close-all closes every window")
-        for ok in ("coop end", "quit", "restart --load probe-x --no-kill", "launch --new"):
+        for ok in ("coop end", "coop start --reason x", "quit", "restart --load probe-x --no-kill", "launch --new"):
             self.assertTrue(T.validate({"steps": [{"cmd": ok}]}, tf3ctl.make_parser), ok)
 
     def test_a_broken_escape_in_a_path_is_a_broken_scenario(self):

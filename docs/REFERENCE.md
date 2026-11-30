@@ -132,7 +132,7 @@ vehicles run at the same pace. Without a value it only reads and sends nothing; 
 slider's steps, `paused`) and `steps`. With a value it sends `makeGameSetCalendarSpeedCmd` and answers `before`,
 `after`, `sent` and `requested` once the game shows the new value (an error when the engine refuses it, or when
 nothing changes within 5 s). A factor must be one of the slider's steps; `--millis-per-day` takes 0 or a whole
-number from 100 to 3600000. Setting it counts as changing the game, as `speed` does (owner check; during coop it goes
+number from 100 to 3600000. Setting it counts as changing the game, as `speed` does (owner check; on a shared game it goes
 as `speed` does). It does not stop a `run`, but with the calendar at 0 a run toward a date never gets there.
 
 ### Saves and new games
@@ -345,9 +345,9 @@ python3 tools/tf3ctl.py camera --free off                                 # back
 - Do not mix the two ways: a toggle does not put the tool on the stack, so a later `--free off` (tool) finds nothing
   to pop, and ESC may not leave a free camera turned on by a toggle (not checked). `--free off --via toggle` with no
   estimate (nothing sent since the load) is refused, as it might turn the free camera on.
-- During coop, agree with the user before `--mouse attach` (it takes the user's mouse for the free camera).
+- On a shared game, agree with the user before `--mouse attach` (it takes the user's mouse for the free camera).
 - `--mouse attach|detach`: `toggleFreeCameraMouseAttachment` when `isFreeCameraMouseAttached` says otherwise.
-- The same fence as `camera --set` (it changes the game; allowed in coop). Not with `--set`, `--entity`, `--focus`
+- The same fence as `camera --set` (it changes the game; it goes on a shared game). Not with `--set`, `--entity`, `--focus`
   or `--distance`. Refused in the main menu; without the speed control on screen `--free` is not run (answered
   after 10 s) and the eye is not placed.
 - Seen in a game (2026-11-26): the free camera's eye does not go under the ground; with `--eye` below it, the eye
@@ -865,9 +865,9 @@ python3 tools/tf3ctl.py strips --edge 9010           # read only: the parallel s
   that), `testSave` and `ignoreErrorsNote`; built, it has `edge`, `edges` and `nodes` as any road.
   tf3ctl refuses it (exit 4, `"refused": "ignore-errors"`, nothing sent) unless the loaded save (read from the
   game's log) has a test save's name (`testSavePrefixes` in the configuration file, `probe-*` by default; never a `userSaves` name),
-  and whenever the running game carries a coop mark that is not this `--owner`'s active one (another client's,
-  expired or malformed). In this owner's own coop it goes on any save, the person's too (tf3ctl sends `_coop`, the
-  coop's owner, and the mod takes it in place of a test save's name). A new game has no save name
+  except on a shared game (no role occupies it, see "Shared games"), where it goes on any save, the person's too
+  (tf3ctl sends `_coop`, the client's `--owner` or `shared`, and the mod takes it in place of a test save's name).
+  A new game has no save name
   yet: save it under a test save's name and load that save first. The mod checks the save's name again (tf3ctl
   sends it), and refuses `ignoreErrors` on every command but `road`. The probe's own checks are not skipped: an end
   at a node without a junction set-up, with traffic lights, or whose set-up does not read is refused as before
@@ -898,7 +898,7 @@ autosave loaded again saves under any name.
   same, within 0.01 m, at each end that gives one; a name used at one end only is refused). `--dry-run`,
   `--engine-check`, `--remove-fields`, `--remove-buildings`, `--ignore-errors` and `--collision-detail` go on the
   command line for the whole proposal, with the same meaning and the same fences as for one piece (it goes as the command `road`:
-  `--ignore-errors` on test saves only or in this owner's coop, the force mark, the probe's own set-up checks). `--from`,
+  `--ignore-errors` on test saves only or on a shared game, the force mark, the probe's own set-up checks). `--from`,
   `--to` and the other per-piece flags are refused beside `--batch`. An empty list, more than 16 pieces, a file that
   is not JSON, an unknown key or a bad value is refused with nothing sent; so are two new ends on one point left
   unnamed (give them one name), two pieces between the same two nodes, a named node on an old node, and an end
@@ -926,7 +926,7 @@ autosave loaded again saves under any name.
   (`trafficLightPreference` NO) and "Reset to Default" (the phases, `states`, emptied; road refuses a node by its
   phases, and None alone keeps them). The set-up's traffic light config is copied (`clone`), its type kept, and sent
   with `createTrafficLightProposal` as `makeWorldBuildProposalCmd(proposal, nil, false, true)`.
-  - **For test saves only, or in this owner's coop**: tf3ctl refuses it (exit 4, `"refused": "lights"`, nothing
+  - **For test saves only, or on a shared game**: tf3ctl refuses it (exit 4, `"refused": "lights"`, nothing
     sent) by the same rule as `road --ignore-errors`, and the mod checks the save name again. It goes through the owner
     check, `--dry-run` too.
   - Refused before anything is sent: a node with two street pieces or fewer (the node's window offers traffic
@@ -974,7 +974,7 @@ python3 tools/tf3ctl.py stop --remove 28303                            # one sta
   `PLAYER_OWNED` carried), its objects without the stops (a signal on it stays), the stations in
   `edgeObjectsToRemove`, and the junction set-ups at its ends that name the piece remade with the new piece (-1) in
   its place. Sent as `makeWorldBuildProposalCmd(proposal, Context (nothing knocked down, errors not ignored), false, true)`.
-- **For test saves only, or in this owner's coop**: tf3ctl refuses it (exit 4, `"refused": "stop"`, nothing sent)
+- **For test saves only, or on a shared game**: tf3ctl refuses it (exit 4, `"refused": "stop"`, nothing sent)
   by the same rule as `lights --off`, its dry runs too (what it would take off is the loaded save's), and the mod
   checks the save name again. A plain `--dry-run` only reads (no owner check); `--engine-check` (only with
   `--dry-run`) asks the engine (`makeProposalData`) and goes through the owner check like `road --engine-check`.
@@ -986,7 +986,7 @@ python3 tools/tf3ctl.py stop --remove 28303                            # one sta
   read back as written.
 - The answer: `entity`, `stations` (each `id`, `name`, `side` `left` / `right`), `group` (`id`, `name`, `stations`;
   none when the station has no group), `groupKept`, `edge` (`id`, `node0`, `node1`, `objectsBefore`,
-  `objectsAfter`), `nodeConfigs` (the nodes whose set-ups are remade; not on a plain dry run), `testSave` / `coop`,
+  `objectsAfter`), `nodeConfigs` (the nodes whose set-ups are remade; not on a plain dry run), `testSave` / `shared`,
   `note`. `--dry-run`: `dryRun`, `sent: false`, `checked`; with `--engine-check` also `verdict` (`buildable`,
   `buildable with warnings`, `refused`: then `ok: false`), the engine's errors and warnings. Sent: `sent`, then
   `removed` (the engine said done and every station is gone, read back with `entityExists`), `standing` (the
@@ -1038,7 +1038,7 @@ python3 tools/tf3ctl.py track --batch pieces.json [--dry-run [--engine-check]] [
   A node where three pieces meet is a switch: the answer's end says `meeting` 3 and `switchNote` (no set-up is
   sent; the engine is left to make the switch [guess], not checked). At an existing node the end also says
   `existingSwitchWarning` (road crashed the game joining a node with no junction set-up; whether track does is not
-  checked: try `--dry-run --engine-check` first). A named node used with a tunnel needs its z. During coop `track`
+  checked: try `--dry-run --engine-check` first). A named node used with a tunnel needs its z. On a shared game `track`
   goes as `road` does.
 - The answer: `ok`, `track` true, `edge` and `edges` (one piece), or `pieces` (each piece's ends, turn, radius)
   with `pieceEdges` (each piece's new edge id, in the file's order) and `namedNodes` (each `@name`'s node id).
@@ -1322,7 +1322,7 @@ way is paid, the shop shows it and the sale price follows it: measured 2026-11-1
 - **A write (`--set-running X`, `--scale-running K`, `--set-maintenance Y`, `--scale-maintenance K`, `--set
   FIELD=X`, `--scale FIELD=K` for `runningCosts`, `runningCostScale`, `maintenanceScale`) is for test saves only**,
   by the same rule as `road --ignore-errors`: the loaded save must have a test save's name (a new game with no name
-  yet: `save probe-NAME`, then `load probe-NAME`) or this owner's coop be on (then any save), and the owner check
+  yet: `save probe-NAME`, then `load probe-NAME`) or the game be shared (then any save), and the owner check
   applies (a game-changing command). The mod checks the save's name again. A model has no maintenance amount of its
   own, only `maintenanceScale`, so the `--*-maintenance` flags write that.
 - The fields are written in place (`modelRep.get(id).metadata.maintenance.<field> = value`) and read back. `--where
@@ -1869,7 +1869,7 @@ game: 0-4, answered from the engine's callback). Copy the folder into the game's
 - **The owner check.** A command tagged `reads` is sent like `status`. Any other is sent first as a read (`modRead`),
   which the mod refuses without running anything (`needsChange`), and then again as `modChange`, which counts as
   changing the game: with `"ownerCheck": true` it goes only to the game this `--owner` started ("Only the owner who
-  started the game changes it"), during coop it goes as `event` does, and `status` shows it as `lastAction`.
+  started the game changes it"), on a shared game it goes as `event` does, and `status` shows it as `lastAction`.
 - **`--read-only`.** Only a command its mod tags `reads` runs. Any other is answered `needsChange` by the mod
   without running, and the tool does not send it again: exit 4, `"refused": "not-read-only"`. It goes without the
   owner check, as `mod --list` does. The tag is still the mod's own claim (above): `--read-only` holds a mod to what
@@ -1921,14 +1921,15 @@ python3 tools/tf3ctl.py test my_scenario.json --excerpt 500 # characters of each
 
 - **A step** is one command (`cmd`) or one look at the log (`log`). `cmd` is the words after `tf3ctl.py`: a list
   (numbers become words) or one string split as a shell would. It runs through tf3ctl's own `main`, so every check
-  applies as on the command line: the owner check, test saves only, coop, the configuration file. The scenario adds
+  applies as on the command line: the owner check, test saves only, shared games, the configuration file. The scenario adds
   no check and skips none. Other keys: `name`, `comment`, `exit` (the exit code the command should give, default
   `0`), `expect` (one check or a list), `continueOnFail`.
 - **Refused in a scenario**, before anything is sent: the flags that skip a check (`--force`, `--user-asked`,
   `--other-owner-ok`, `--ignore-errors`, also as `--flag=...`); a first word that is an option (`--owner` goes on
   the `test` command line, and is given to every step); `test`; `log` (use a log step); `pointer`; `modhub publish`
-  and `modhub publish-clear`; `coop start` and `launch --coop` (coop loosens the checks: a person starts it beside
-  the user; `coop end` is allowed); `quit --kill`; `restart` without `--no-kill`; `window --close-all`; `--every`
+  and `modhub publish-clear`; `launch --coop` (it starts a shared game, which every client may change and its
+  launcher cannot quit: a person starts it beside the user; `coop start` / `end` only print a note and are
+  allowed); `quit --kill`; `restart` without `--no-kill`; `window --close-all`; `--every`
   without `--count`. Every step is parsed by tf3ctl's parser first, so a wrong
   name or option breaks the scenario before its first step runs. Unknown keys break it too (a misspelt `expect`
   would otherwise check nothing), and so does an empty `steps`.
@@ -1972,7 +1973,7 @@ nothing sent).
 python3 tools/tf3ctl.py eval 'api.engine.getComponent(12345, api.type.ComponentType.NAME)'   # read only, any save
 python3 tools/tf3ctl.py eval --file probe.lua [--depth 6] [--max-chars 200000]               # the code from a file
 python3 tools/tf3ctl.py eval --gs 'api.engine.getComponent(12345, api.type.ComponentType.NAME)'   # in the game script
-python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # every global: test saves only (coop: a person's with --user-asked)
+python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # every global: test saves only (shared game: a person's with --user-asked)
 ```
 
 The code is compiled as an expression first (`return CODE`), else as statements (then `return x` gives a value).
@@ -2012,12 +2013,12 @@ It may be up to 100,000 characters long.
 - **`--write`.** The code runs with every global (`game.interface`, `api.cmd`, ...).
   - It goes only when a test save is loaded (`testSavePrefixes`, not `userSaves`: tf3ctl names the loaded save from the game's log
     and the mod checks the name again): exit 4, `"refused": "eval"`.
-  - During coop it goes from the coop client on any save (since 2026-11-26). On the person's save (a name not of
-    a test save's kind, a new game, or unknown) only with `--user-asked`, when the user asked for it: the code runs
-    with every global, so it could reach the real save and delete (their replacement below is best effort) and
-    write over the person's save. Without it tf3ctl refuses it (exit 4, `"refused": "coop"`, nothing sent); with
-    it tf3ctl sends `_userAsked` and the mod checks it again. Another client's coop and an expired or malformed
-    mark refuse it as any game-changing command.
+  - On a shared game it goes from any client on any save. On the person's save (a name not of a test save's
+    kind, a new game, or unknown) only with `--user-asked`, when the user asked for it: the code runs with every
+    global, so it could reach the real save and delete (their replacement below is best effort) and write over
+    the person's save. Without it tf3ctl refuses it (exit 4, `"refused": "coop"`, nothing sent); with it tf3ctl
+    sends `_userAsked` and the mod checks it again. On a game another role occupies it is refused as any
+    game-changing command.
   - It counts as changing the game (the owner check), and its answer carries `saveNote`: what the code did is not
     known to the tool, and saving keeps it.
   - In the GUI it runs in the probe's `guiUpdate`, not in the speed control's recipe: some `api.gui` calls that
@@ -2082,12 +2083,16 @@ used in the last 10 minutes unless `--force` is given.
 With `"ownerCheck": true` in the configuration file (off by default: then nothing here is refused).
 While the game runs, a command that changes the game (everything counted as such: `save`, `quit`, `load`,
 `newgame`, `speed`, `run`, `build`, `line`, `event`, `window`, `modhub validate` / `publish`, ...; also the quit
-inside `restart`) is sent only when `launched.json` (below) names this `--owner` and its pid is the running game.
-Otherwise tf3ctl refuses it before writing anything for the game, with exit code 4 and `"refused": "owner"`:
+inside `restart`) goes without this check when `launched.json` (below) names this `--owner` (not one of
+`humanOwners`; such a name only sends the load or new game of its own `launch --load` / `--new`) and its pid is the
+running game. A game another role occupies refuses it before anything is written for the game, with exit code 4
+and `"refused": "owner"`: `launched.json` names another owner, not one of `humanOwners`, and its pid is the running
+game (or the command has no `--owner`); or such an owner's launch still waits for the main menu (`launching.json`,
+below), so that no client's command comes in before its record is written.
 
-- the record names another owner (or the command has no `--owner`);
-- there is no record, or its pid is not the running game: the game was started outside tf3ctl, for example by a
-  person from Steam.
+A game no role occupies is shared (since D-20261130-13; "Shared games" below): no record, or its pid is not the
+running game (a person started it from Steam), a record without owner (`launch --coop`), or one whose owner is one
+of `humanOwners`. Every client may change it, with or without `--owner`, under the shared rules.
 
 `quit --kill` and `restart` never go on to SIGKILL a game they were refused, and SIGKILL only the processes the
 quit was sent to (not a game started meanwhile). `launch` / `restart` with `--load` / `--new` need `--owner`: without
@@ -2101,14 +2106,15 @@ therefore cannot change a game somebody else started meanwhile.
 `--other-owner-ok` (before the command) sends anyway, for a client the others agreed may use that game: stderr
 gets a warning, the answer an `otherOwnerOk` field (`launchedBy`: the record's owner, or `none` without a usable
 record; `why`; `owner`), and the game's log line for the command says `(--other-owner-ok: the game of ...)`, even at log level 1. With it,
-`quit --kill` may also kill that game.
+`quit --kill` may also kill that game. It does not widen the shared rules: on a shared game its refusals stay.
 
 ### Who launched the game (`launched.json`)
 
 `launch` and `restart` with an owner (`--owner` or `TF3CTL_OWNER`) leave a small record of which owner started the
 running game and its process id. tf3ctl itself reads it before game-changing commands (above), and other tools
 on the same machine may too: a guard that holds back game-changing commands while the game runs can read it and
-still let the owner who started the game quit it. A game started by hand from Steam has no record.
+still let the owner who started the game quit it (an owner of `humanOwners` gets no such right in tf3ctl). A game
+started by hand from Steam has no record.
 
 - Where: `$XDG_RUNTIME_DIR/tf3ctl/launched.json`, or `/tmp/tf3ctl-<uid>/launched.json` without `XDG_RUNTIME_DIR`.
   The folder is 0700 and the file 0600; it is written to a temporary file in the same folder and renamed over the
@@ -2117,15 +2123,12 @@ still let the owner who started the game quit it. A game started by hand from St
   "cmd": "launch", "purpose": "<text>"}` (`cmd` is `launch` for `restart` too; `started_at` is when the probe
   answered; `purpose` is `--purpose`, `""` without it, and `load` / `newgame --purpose` replace it while the owner
   stays). A record written from a launch stopped midway (below) also has `"adopted": true`.
-- The coop mark (`coop`, above) adds one key, nothing else changes: `"coop": {"with": "<owner>", "reason": "<text>",
-  "since": <epoch seconds>, "until": <epoch seconds>}`, and on a person's save also `"modified": true, "changes":
-  <count>`. tf3ctl writes `with` as one name; a reader should take a list too. A game a person started gets a
-  record without `owner`: `{"v": 1, "pid": ..., "started_at": ..., "cmd": "coop", "coop": {...}}`. It is not
-  coop when the key is missing or the pid is not the running game. A key on the running game whose `until` is past,
-  or that is malformed, is the strict side (see "Expired or malformed mark" below). `coop end` removes the key
-  only (the record stays, so a person's game then has a record without owner and coop, which counts as none); when
-  the game was changed it leaves `"coopChanges": <count>` at the top, so that a later `coop start` on the same game
-  says so again (it is not a mark: readers ignore it).
+- A game no role occupies: `launch --coop` writes `"owner": null` and `"launchedBy": "<owner>"` (who ran it, for
+  logs and `status`). On a shared game the change count is `"sharedChanges": <count>`; a game a person started gets
+  a record without `owner` once a client changes it: `{"v": 1, "pid": ..., "started_at": ..., "cmd": "shared",
+  "sharedChanges": <count>}`. A reader takes a record without `owner`, or with an owner it knows is a person, as no
+  role's game. `coop end` from the `launchedBy` client writes `"owner"` back (the game is that client's again). An old
+  coop mark (`"coop": {...}`, `"coopChanges"`) is ignored; `coop end` removes it.
 - Written: after `launch` / `restart` once the probe answered in the main menu (before `--load` / `--new`). The pid
   is the running `TransportFever3` process (the newest one if there are several). Without an owner nothing is
   written, and an older record is removed.
@@ -2185,62 +2188,50 @@ or `publish`. Nothing is refused without it. It goes into `launched.json` (above
   started from Steam) or a mark replaced meanwhile give no record, and the command is refused as before. There is no
   adoption on Windows.
 
-### Sharing the game with the user (`coop`)
+### Shared games (no role occupies the game)
 
-With `"coop": true` in the configuration file (off by default: the coop commands are refused), which needs `"ownerCheck": true` too.
-The owner check above keeps every other client off a game, which also keeps a client off a game the user is
-playing with it. `coop` is for that: the user and one client (its `--owner`) share the running game for a while.
+With `"ownerCheck": true` in the configuration file. Since D-20261130-13 a game no role occupies is shared by every
+client, with or without `--owner`, with no start and no time limit: a game a person started from Steam, a game
+launched with `--coop`, or one launched with an `--owner` listed in `humanOwners` (a person's name: launch with it
+before handing the game over). An `--owner` listed in `humanOwners` has no more rights than any other client, even
+on a game launched with that name: any client can name itself so, so it gets the shared rules below (no `quit`,
+`load` or saving over the person's save). A game a client launched with its own `--owner` stays that client's
+(above), and so does a launch of it still under way.
 
-```
-tf3ctl.py --owner bob coop start --reason "test the new depot with the user" [--minutes 60]
-tf3ctl.py --owner bob launch --load probe-x --coop --reason "..." [--minutes 60]   # start, load, then share
-tf3ctl.py --owner bob coop end
-```
-
-- `coop start` goes on the game this owner started, or on a game a person started from Steam (no record of the
-  running game; the record then names no owner, only the coop mark). Never on another owner's game, and not while
-  another client's mark counts (`--other-owner-ok` changes neither). Again by the same owner renews it. `--reason`
-  is required (1-200 characters), `--minutes` is 1-10080 (7 days). Renewing keeps the change count of the mark.
-- While it counts, this owner may send every command but the few below (since 2026-11-26: the save stays, so
-  changing the running game is not guarded more than that): reading commands, `camera`, `window` (`--close-all`
+- Every client may send every command but the few below: reading commands, `camera`, `window` (`--close-all`
   too), `event`, `build`, `road`, `tool`, `buy`, `line`, `terrain`, `town`, `speed`, `run`, `pause`,
   `calendar-speed`, other mods' commands (`mod`, sent as `modChange`), ... without `--user-asked`. The commands
-  meant for test saves only (`road --ignore-errors`, `lights --off`, `stop --remove`, `running-costs` writes, `eval --write`) go
-  on the user's own saves too (`eval --write` only with `--user-asked`, see `eval`): tf3ctl sends `_coop` (the
-  coop's owner) and the mod takes it in place of a test save's name. The mod takes any non-blank `_coop` as it
-  comes (it cannot read the launch record): tf3ctl drops a `_coop` written by hand and names it only after its
-  own coop check, so the check is tf3ctl's. The game-script forms (`running-costs --where script`, `eval --gs`)
-  still reach a test save only: they need the probe's `gameScript` setting, which `launch` / `load` give a test save
-  only. `--user-asked` is still parsed on `speed`, `run`, `pause` and `calendar-speed` (old scripts) and has no
-  effect there; it counts only for `save` and `eval --write` with a person's save loaded. What a mod's command (or
-  an `event`) does is up to that mod: tf3ctl's refusals below cover tf3ctl's own commands, not a mod command that saves.
+  meant for test saves only (`road --ignore-errors`, `lights --off`, `stop --remove`, `running-costs` writes,
+  `eval --write`) go on the user's own saves too (`eval --write` only with `--user-asked`, see `eval`): tf3ctl
+  sends `_coop` (the client's `--owner`, or `shared` without one) and the mod takes it in place of a test save's
+  name. The mod takes any non-blank `_coop` as it comes (it cannot read the launch record): tf3ctl drops a `_coop`
+  written by hand and names it only after its own check, so the check is tf3ctl's. The game-script forms
+  (`running-costs --where script`, `eval --gs`) still reach a test save only: they need the probe's `gameScript`
+  setting, which `launch` / `load` give a test save only. What a mod's command (or an `event`) does is up to that
+  mod: tf3ctl's refusals below cover tf3ctl's own commands, not a mod command that saves.
 - `save` only to a test save's name (`testSavePrefixes`, and with `testSaveDigitFirst` one digit first,
-  `3-probe`; never a name in `userSaves`); never another name, not even with `--user-asked`. With a person's save loaded (a name not of that
-  kind, a new game, or unknown), a save to a new test name needs `--user-asked` too.
-- Refused, the user's to do: `quit` (also `--kill`, and the quit of `restart`), `load`, `newgame`; and
-  `modhub validate` / `publish` (main menu only, and not the shared game's business). Exit 4, `"refused": "coop"`,
-  nothing sent; the message says why.
+  `3-probe`; never a name in `userSaves`); never another name, not even with `--user-asked`. With a person's save
+  loaded (a name not of that kind, a new game, or unknown), a save to a new test name needs `--user-asked` too.
+- Refused, the user's to do: `quit` (also `--kill`), `load`, `newgame`, `restart`; and `modhub validate` /
+  `publish` (main menu only, and not the shared game's business). Exit 4, `"refused": "coop"` (the rules are the
+  ones coop had), nothing sent; the message says why. `launch` stops at "already running" (exit 2), as on any
+  running game. A client that launched with `--coop` cannot quit that game either until it takes it back:
+  `coop end` from that client (the record's `launchedBy`, not one of `humanOwners`) makes the record's owner that
+  client again (`launchedBy` kept, `"reoccupied": "<owner>"` in the answer): from then on it is that client's game
+  with all its rights (quit, load, saves under any name not in `userSaves`), not only quit. The hand-back is
+  `coop end`, then `quit`. `coop end` from any other client takes nothing back.
 - The loaded save is read from the game's log (the last `Loading game from file` / `Start new game` since the
   start).
 - On a person's save, each game-changing command the mod took (not `camera`, `window`, `speed`, `calendar-speed`,
-  `save`, nor a dry run) sets `"modified": true` and counts `"changes"` in the mark. `status` and `coop end` then say that the game
-  was changed during coop and that saving keeps the changes; `coop end` adds that the autosave has the changed
-  game, and that to go back the user loads a named save without saving. Each line is in `text` and `textJa`.
-- Other clients are refused as before (`--other-owner-ok` as before).
-- It ends when the game is gone (a reader sees the record's pid is not the running game), when tf3ctl removes the
-  record (quit), or with `coop end`, which removes the mark only (anybody may: it only takes rights away). `status`
-  shows it in `coop` (`active`, `with`, `minutesLeft`, `save`, `testSave`, `text`, ...).
-- Expired or malformed mark: reaching `until` does not end coop, and tf3ctl never removes or changes the mark for
-  it. The user may still be playing, so the strict side holds (like the game guard outside): while a mark on the
-  running game is expired (`until` past) or malformed (no `with` or an empty one, `until` not a finite number or
-  more than 7 days ahead, NaN, Infinity, the mark not an object), the game's launcher and the mark's client send no
-  game-changing command at all: exit 4, `"refused": "coop-expired"` or `"coop-invalid"`, nothing sent, also with
-  `--other-owner-ok`. Reading commands still go, and so do `coop start` (extends the mark, or writes a malformed
-  one anew; the change count stays) and `coop end`. Other clients are checked as before, except on a game a person
-  started whose malformed mark names no client that can be read: whose coop it is is not known, so every client is
-  refused (`"coop-invalid"`, also with `--other-owner-ok`). `status` shows it in
-  `coop` with `"expired": true` or `"invalid": true` (and `why`), in `text` and `textJa`. A mark whose pid is not
-  the running game is no mark (the game ended).
+  `save`, nor a dry run) counts `"sharedChanges"` in the launch record. `status` shows the shared game in `shared`
+  (`occupied: false`, `launchedBy`, `changes`, `modified`, `save`, `testSave`, `text`, `textJa`): once it was
+  changed, that saving keeps the changes. `coop end` gives the same line and adds that the autosave has the
+  changed game and that to go back the user loads a named save without saving; then it puts the count back to 0.
+- `coop start`, `coop end` and `launch --coop` are kept for old scripts: exit 0, the note "no longer needed
+  (D-20261130-13)" on stderr and in `coopNote` / `coopNoteJa`. `--reason` and `--minutes` are taken and do nothing.
+  `coop start` changes nothing; `launch --coop` starts the game as above; `coop end` from the client that ran
+  `launch --coop` also takes that game back (above). An old coop mark in the record
+  (`"coop": {...}`) is ignored, and the configuration key `coop` does nothing.
 
 ### Environment
 
@@ -2259,8 +2250,8 @@ tf3ctl.py --owner bob coop end
 - `TF3_ASSUME_RUNNING`: any non-empty value makes the tool take the game as running without looking at the
   process list: `state` never reads closed or crashed (the log decides), and the main menu's hello is not checked
   against the game process's start. For tests and for setups where the process list does not show the game (a
-  container, another machine). The owner check and the coop mark's refusals still look for the game's process:
-  when the process list does not show it, they pass every command (nothing is refused for `ownerCheck` or coop).
+  container, another machine). The owner check and the shared game's refusals still look for the game's process:
+  when the process list does not show it, they pass every command (nothing is refused for `ownerCheck`).
   The forced mark after `road --ignore-errors` (saving only to `probe-force-*` names) is the same: it does not
   hold when the process cannot be seen.
 - `TF3CTL_CONFIG`, `XDG_CONFIG_HOME`: the configuration file (see "Configuration file").
@@ -2276,18 +2267,19 @@ and `status` carries `"config": {"path", "state"}` (`"file"`, or `"none"`: no fi
 
 | Key | Default | On / set |
 |---|---|---|
-| `ownerCheck` | `false` | game-changing commands go only to the game this `--owner` started (below) |
-| `coop` | `false` | `coop start` / `end` and `launch --coop`; off, they are refused (exit 4, `"refused": "config"`). Needs `ownerCheck` true: `coop` without it makes the file unreadable |
-| `testSavePrefixes` | `["probe-"]` | the save names that count as test saves: the checks of `road --ignore-errors`, `lights --off`, `stop --remove`, `running-costs` writes and `eval --write`, where `save` may write during coop, which loads may take `--param hummer_remote_probe:gameScript=2`, and which coop commands count as changes to a person's game |
+| `ownerCheck` | `false` | game-changing commands go only to the game this `--owner` started; a game no role occupies is shared under the shared rules (below) |
+| `humanOwners` | `[]` | `--owner` names that are people, not clients: a game launched with one of them is shared, and such an `--owner` gets only the shared rules |
+| `coop` | `false` | no effect (D-20261130-13); still read, so an old file stays readable |
+| `testSavePrefixes` | `["probe-"]` | the save names that count as test saves: the checks of `road --ignore-errors`, `lights --off`, `stop --remove`, `running-costs` writes and `eval --write`, where `save` may write on a shared game, which loads may take `--param hummer_remote_probe:gameScript=2`, and which commands on a shared game count as changes to a person's game |
 | `testSaveDigitFirst` | `false` | a name with one digit first (`3-probe`) is a test save too |
-| `userSaves` | `[]` | a person's own saves, named whole (ASCII case ignored, `.sav` optional), that never count as test saves, even when a `testSavePrefixes` entry or the digit rule fits their names (`["aom-ops-hard-2-unlock"]` under `aom-ops-`): every check above takes them as a person's save. tf3ctl sends the list to the mod with the rules, and the mod checks it too (an older tf3ctl sends none: the mod then has none). `save` never writes them, in coop or not: a `save` to one of these names, or a `save` with no name while one of them (or a save not known) is loaded, is refused (exit 4, `"refused": "user-save"`, nothing sent; `--other-owner-ok` and `--user-asked` do not change it), and the mod refuses it again |
+| `userSaves` | `[]` | a person's own saves, named whole (ASCII case ignored, `.sav` optional), that never count as test saves, even when a `testSavePrefixes` entry or the digit rule fits their names (`["aom-ops-hard-2-unlock"]` under `aom-ops-`): every check above takes them as a person's save. tf3ctl sends the list to the mod with the rules, and the mod checks it too (an older tf3ctl sends none: the mod then has none). `save` never writes them, on a shared game or not: a `save` to one of these names, or a `save` with no name while one of them (or a save not known) is loaded, is refused (exit 4, `"refused": "user-save"`, nothing sent; `--other-owner-ok` and `--user-asked` do not change it), and the mod refuses it again |
 | `pointer` | `false` | the `pointer` command |
 | `eval` | `false` | the `eval` command (Lua code sent into the running game; see "Running Lua in the game") |
 | `officialModsByDefault` | `false` | a new game (`newgame`, `launch` / `restart --new`) starts with the official mods installed (`ug_*`) too; `--remove` takes one out |
 | `modhub.validateFolders` / `publishFolders` / `publishedIds` | empty | the staging folders `modhub validate` / `publish` take, and the folders already on mod.io with their ids |
 
 Keys starting with `_` are comments. Any other unknown key, a value of the wrong kind, JSON that does not parse,
-`coop` without `ownerCheck`, or a file `TF3CTL_CONFIG` names that is not there makes the file unreadable: tf3ctl
+`humanOwners` that is not a list of names, or a file `TF3CTL_CONFIG` names that is not there makes the file unreadable: tf3ctl
 then runs no command at all. It prints the reason on stderr and as JSON (`"ok": false`, `"refused":
 "config-broken"`, `"config": {"path", "state": "broken", "error"}`), sends nothing and exits with 2, so a typo
 neither loosens a check nor goes on unnoticed. Only `tf3ctl.py config` still answers (`"ok": false`,
@@ -2298,7 +2290,7 @@ sends the test saves' names and the modhub lists with each command that needs th
 **Debug commands** change the game as no player can: `stock set`, `steps`, `money`, `town develop` / `size` /
 `connect`, `company init`, `running-costs` writes, `lights --off`, `stop --remove`, `road --ignore-errors` and `eval --write`. They
 are meant for test saves, but only five check the loaded save's name (`testSavePrefixes`, not `userSaves`): `road --ignore-errors`,
-`lights --off`, `stop --remove`, `running-costs` writes and `eval --write` (in this owner's coop they go on any save, the
+`lights --off`, `stop --remove`, `running-costs` writes and `eval --write` (on a shared game they go on any save, the
 person's too). The others go to any save, as a debug tool does, with the usual owner check. Their answers (not a
 dry run's) carry `saveNote`: the save's contents changed, and saving keeps the change (`running-costs`: the model,
 for the rest of the session; `eval --write`: whatever the code did).

@@ -123,7 +123,7 @@ One line each; every command has `--help`, and the [reference](docs/REFERENCE.md
 | Test scenarios | `test FILE` (a JSON file of commands with checks of their answers and of the game's log: exit 0 passed, 5 failed) |
 | Lua in the game | `eval 'CODE'` (read only, its value as JSON; `--gs` in the game script), `eval --write` (test saves only); off by default (`"eval": true` in the configuration file) |
 | Log and files | `log`, `keep-log`, `clean`, `restore-profile` |
-| Setups with several clients | `--owner`, `coop`, `config`; `modhub` (My Mods and mod.io uploads from the main menu) |
+| Setups with several clients | `--owner`, `config`; `modhub` (My Mods and mod.io uploads from the main menu) |
 
 ### Your mod's own commands
 
@@ -138,8 +138,8 @@ example mod. The file's form is in [Other mods' commands](docs/REFERENCE.md#othe
 
 | Key | Default | When on / set |
 |---|---|---|
-| `ownerCheck` | off | game-changing commands go only to the game this `--owner` started |
-| `coop` | off | `coop start` / `end`: share the game between a person and one client (needs `ownerCheck`) |
+| `ownerCheck` | off | game-changing commands go only to the game this `--owner` started; a game no client started with its `--owner` (one from Steam, or one of `humanOwners`) is shared by every client under the shared rules: no saving over a person's save, `quit` / `load` / `newgame` / `restart` stay the person's |
+| `humanOwners` | `[]` | `--owner` names that are people, not clients: their games are shared, and such an `--owner` gets only the shared rules |
 | `testSavePrefixes` | `["probe-"]` | the save names that count as test saves |
 | `testSaveDigitFirst` | off | a name starting with one digit (`3-probe`) is a test save too |
 | `pointer` | off | the `pointer` command |
@@ -188,7 +188,7 @@ round, and the rules to keep. Point your agent at it.
 
 `tools/tf3ctl_mcp.py` offers the same commands as MCP (Model Context Protocol) tools, for clients that take MCP
 servers. It is a thin wrapper over stdio: each tool runs one `tf3ctl.py` command and returns its JSON answer, exit
-code and stderr. The tool list is read from `tf3ctl.py`'s own options, and tf3ctl's checks (owner, test saves, coop,
+code and stderr. The tool list is read from `tf3ctl.py`'s own options, and tf3ctl's checks (owner, test saves, shared games,
 the configuration file) apply as on the command line. Python 3.8+, standard library only. Claude Code and Codex can
 also run `tf3ctl.py` directly; the rules in [AGENTS.md](AGENTS.md) are the same either way.
 
@@ -200,8 +200,8 @@ claude mcp add tf3ctl -- python3 /path/to/tools/tf3ctl_mcp.py --owner my-agent
 - Tool names are the commands with `_` for `-` and spaces: `keep_log`, `stock_set`, `town_develop`. Arguments are
   the long options without `--` (`dry_run: true`, `add: ["my_mod"]`).
 - Left out: `pointer` (it moves this machine's pointer) and `modhub publish` / `publish-clear` (uploading is a
-  person's step). `--other-owner-ok` is not offered: on a game
-  that a person started, use `coop start` with them. `vehicles` / `persons` with `every` need `count`.
+  person's step). `--other-owner-ok` is not offered: a game
+  that a person started is shared without it. `vehicles` / `persons` with `every` need `count`.
 - Calls run one at a time: a long call (`run`) holds the others, and a cancel from the client does not stop it.
 - A call waits as long as the command's own `--timeout` values allow. Long commands (`launch`, `run`) may need a
   longer tool timeout in the client (Claude Code: the `MCP_TOOL_TIMEOUT` environment variable, in ms).

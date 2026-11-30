@@ -17,7 +17,7 @@ A scenario is one JSON object:
   }
 
 Each step is one tf3ctl command (`cmd`: the words after `tf3ctl.py`, as a list or as one string split as a shell
-would) run through tf3ctl's own main, so every check of tf3ctl's (owner, test saves, coop, the configuration file)
+would) run through tf3ctl's own main, so every check of tf3ctl's (owner, test saves, shared games, the configuration file)
 applies as on the command line; the scenario adds none and skips none. Flags that skip a check (SKIP_FLAGS) are
 refused in a scenario. A `log` step looks at the game's log written since the scenario started.
 
@@ -46,11 +46,11 @@ EXCLUDED = {
     ("pointer",): "moves the X11 pointer of the machine the game runs on; for screenshots made by hand",
     ("modhub", "publish"): "uploads to mod.io: a person runs it",
     ("modhub", "publish-clear"): "clears the mark a failed upload left, after a person checked mod.io",
-    ("coop", "start"): "coop loosens the checks for the user's own game: a person starts it beside the user",
 }
 # options a scenario cannot give, with why: a file runs unattended, so it gets neither looser checks nor a SIGKILL
 REFUSED_OPTIONS = (
-    ("launch", "coop", True, "--coop starts coop, which loosens the checks: a person starts it beside the user"),
+    ("launch", "coop", True, "--coop starts a shared game (D-20261130-13): every client may change it and its "
+                               "launcher quits it only after coop end, so a person starts it beside the user"),
     ("quit", "kill", True, "--kill sends SIGKILL (an unsaved game is lost): quit, or restart --no-kill"),
     ("restart", "no_kill", False, "restart needs --no-kill in a scenario (without it, a game that does not quit "
                                   "gets SIGKILL)"),

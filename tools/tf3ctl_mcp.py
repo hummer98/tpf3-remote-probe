@@ -3,7 +3,7 @@
 
 A thin wrapper: every tool runs one tf3ctl.py command in a process of its own and returns what it printed (the JSON
 answer), its exit code and its stderr. Nothing is added to the commands: the tool list is read from tf3ctl.py's own
-argument parser (make_parser), and tf3ctl's own checks (owner, test saves, coop, the configuration file) apply as
+argument parser (make_parser), and tf3ctl's own checks (owner, test saves, shared games, the configuration file) apply as
 on the command line. Standard library only, Python 3.8+: no pip install.
 
   python3 tools/tf3ctl_mcp.py [--owner NAME] [--tf3ctl PATH] [--python EXE]

@@ -121,7 +121,7 @@ python3 tools/tf3ctl.py poll --idle 5 --active 0.5    # コマンドファイル
 が入ります。値を付けると `makeGameSetCalendarSpeedCmd` を送り、ゲームが新しい値になったところで `before`・
 `after`・`sent`・`requested` を答えます (エンジンが断ったとき、5 秒のうちに変わらないときはエラー)。倍率は
 スライダーの段のどれかだけです。`--millis-per-day` は 0 か、100〜3600000 の整数です。変えるのは `speed` と同じく
-ゲームを変える命令に数えます (送り主の検査、共同作業の間も `speed` と同じく通る)。`run` は止めませんが、
+ゲームを変える命令に数えます (送り主の検査、共有のゲームでも `speed` と同じく通る)。`run` は止めませんが、
 カレンダーが 0 だと、日付を目指す run はいつまでも着きません。
 
 ### セーブと新しいゲーム
@@ -322,9 +322,9 @@ python3 tools/tf3ctl.py camera --free off                                 # ふ�
 - 2 つのやり方を混ぜないでください: toggle はツールをスタックに積まないので、あとの `--free off` (ツール) は外す物が無く、
   toggle で入れたフリーカメラは ESC で抜けられないかもしれません (確認していません)。見込みが無いとき (読み込みのあと一度も
   送っていない) の `--free off --via toggle` は、フリーカメラを入れてしまうかもしれないので断ります。
-- 共同作業の間は、`--mouse attach` の前にユーザーと決めてください (ユーザーのマウスをフリーカメラに取ります)。
+- 共有のゲームでは、`--mouse attach` の前にユーザーと決めてください (ユーザーのマウスをフリーカメラに取ります)。
 - `--mouse attach|detach`: `isFreeCameraMouseAttached` が違うと言うときだけ `toggleFreeCameraMouseAttachment` を呼びます。
-- 柵は `camera --set` と同じです (ゲームを変える側。共同作業の間も通る)。`--set`・`--entity`・`--focus`・`--distance` とは
+- 柵は `camera --set` と同じです (ゲームを変える側。共有のゲームでも通る)。`--set`・`--entity`・`--focus`・`--distance` とは
   一緒に使えません。メインメニューでは断ります。速度ボタンが画面に無いと、`--free` は動かず (10 秒後に返事)、目も置きません。
 - ゲームで見たこと (2026-11-26): フリーカメラの目は地面の下に入りません。`--eye` を地面より下にしても、目は地上に残ります
   (この方法ではトンネルの中の絵は撮れません)。
@@ -797,8 +797,9 @@ python3 tools/tf3ctl.py strips --edge 9010           # 読むだけ: 線路が�
   2つの context、check が critical と言ったときは `unforcedCritical` に注意が入ります。ほかに `ignoreErrors: true`・
   `ignoredErrors: true` (強制で送ったという印。無視する誤りがあったかは `unforced.refused`)・`testSave`・`ignoreErrorsNote` が付き、建てば普通の road と同じく `edge`・`edges`・`nodes` が入ります。
   読み込まれているセーブ (ゲームのログから読む) が試験用の名前 (設定ファイルの `testSavePrefixes`。`userSaves` の名前は除く。初期設定は
-  `probe-*`) でないとき、また動いているゲームに、この `--owner` の有効な共同作業 (coop) でない印があるとき (ほかの
-  クライアントの印・期限切れ・壊れた印) は、tf3ctl が断ります (終了コード 4、`"refused": "ignore-errors"`、何も送らない)。新しいゲームにはまだセーブの
+  `probe-*`) でないときは、tf3ctl が断ります (終了コード 4、`"refused": "ignore-errors"`、何も送らない)。ただし共有のゲーム
+  (どの担当も占有していない。「共有のゲーム」の節) では、どのセーブでも、人のセーブでも通ります (tf3ctl が `_coop`
+  (クライアントの `--owner`、無ければ `shared`) を送り、MOD はそれを試験用のセーブの名前の代わりに受けます)。新しいゲームにはまだセーブの
   名前が無いので、先に試験用の名前で保存し、そのセーブを読み込んでから使ってください。MOD の側でもセーブの名前
   (tf3ctl が送る) を確認し、`road` 以外の命令に付いた `ignoreErrors` は断ります。probe 自身の検査は外しません: 交差点の
   設定 (junction set-up) の無い node・信号のある node・設定を読めない node への接続は、これまでどおり断ります (設定の無い
@@ -826,7 +827,7 @@ python3 tools/tf3ctl.py strips --edge 9010           # 読むだけ: 線路が�
   新しい node。snap しない。点は少なくとも 1 つの端で書き、書いた端どうしは 0.01 m 以内で同じであること。1 つの端に
   しか出てこない名前は断ります)。`--dry-run`・`--engine-check`・`--remove-fields`・`--remove-buildings`・
   `--ignore-errors`・`--collision-detail` は提案全体のものとしてコマンドラインに書き、1 本のときと同じ意味・同じ柵です (命令の名前は
-  `road` のまま送るので、`--ignore-errors` は試験用のセーブだけか、この owner の coop の間だけ、強制の印、probe 自身の交差点の
+  `road` のまま送るので、`--ignore-errors` は試験用のセーブだけか共有のゲームだけ、強制の印、probe 自身の交差点の
   設定の検査、が同じく効きます)。`--batch` と一緒の `--from`・`--to` など 1 本ぶんの引数は断ります。空の配列・17 本
   以上・JSON でないファイル・知らない key・誤った値は、何も送らずに断ります。名前を付けずに同じ点に置いた 2 つの新しい
   端 (1 つの名前を付けてください)、同じ 2 つの node の間の 2 本、既存の node の上の名前つきの node、道路の node でない
@@ -853,7 +854,7 @@ python3 tools/tf3ctl.py strips --edge 9010           # 読むだけ: 線路が�
   (`trafficLightPreference` を NO) と「デフォルトにリセット」(信号の段階 `states` を空に。road は段階の有無で断り、「なし」
   だけでは段階が残るため)。交差点の設定にある信号の config を `clone` で写し (種類はそのまま)、
   `createTrafficLightProposal` を `makeWorldBuildProposalCmd(proposal, nil, false, true)` で送ります。
-  - **試験用のセーブだけか、この owner の coop の間だけ**: `road --ignore-errors` と同じ決まりで tf3ctl が断ります
+  - **試験用のセーブだけか、共有のゲームだけ**: `road --ignore-errors` と同じ決まりで tf3ctl が断ります
     (終了コード 4、`"refused": "lights"`、何も送らない)。MOD もセーブの名前をもう一度確認します。持ち主の検査も
     通します (`--dry-run` も)。
   - 送る前に断るもの: 道路が 2 本以下の node (node の窓が信号を出すのは 3 本以上が集まる所だけ)、建物の node、
@@ -888,9 +889,9 @@ python3 tools/tf3ctl.py stop --remove 28303                            # 両側�
 
 - 道路の停留所 (バス停・トラム停: 道路の区間の edge object として立つ駅、`STOP_LEFT` / `STOP_RIGHT`) を道路から外します。`ID` は駅の entity か、station group の entity (group の駅を全部外します。両側の停留所は駅 2 つの group です)。group にほかの駅がある駅を 1 つだけ指したときは、その駅だけを外し、残りと group は残ります (`groupKept: true`)。
 - `edgeObjectsToRemove` だけで送らない理由: エンジンは受け取りますが、何も消えません (駅と group が残った。ゲームで 2026-11-29)。`SimpleStreetProposal` (type.d.tl) は、道路を消して足し直すことで変え、足す区間の object は `edgeObjectsToRemove` の中身と合っていなければなりません。そこで区間を消して、元のまま敷き直します (`BASE_EDGE` を clone: 車線・トラムの線路・テンプレート・形はそのまま。`BASE_EDGE_STREET` と `PLAYER_OWNED` も引き継ぐ)。object からは停留所だけを抜き (同じ区間の信号は残す)、駅を `edgeObjectsToRemove` に入れ、両端の交差点の設定でその区間を名指ししているものを、新しい区間 (-1) に置き換えて作り直します。送り方は `makeWorldBuildProposalCmd(proposal, Context (何も壊さない、エラーを無視しない), false, true)`。
-- **試験用のセーブだけ、またはこの owner の coop の間だけ**: tf3ctl は `lights --off` と同じ決まりで断ります (exit 4、`"refused": "stop"`、何も送らない)。dry run も同じです (外すものは読み込んでいるセーブのもののため)。MOD もセーブの名前をもう一度確認します。何も付けない `--dry-run` は読むだけです (owner の検査なし)。`--engine-check` (`--dry-run` と一緒にだけ) はエンジンに聞き (`makeProposalData`)、`road --engine-check` と同じく owner の検査を通ります。
+- **試験用のセーブだけ、または共有のゲームだけ**: tf3ctl は `lights --off` と同じ決まりで断ります (exit 4、`"refused": "stop"`、何も送らない)。dry run も同じです (外すものは読み込んでいるセーブのもののため)。MOD もセーブの名前をもう一度確認します。何も付けない `--dry-run` は読むだけです (owner の検査なし)。`--engine-check` (`--dry-run` と一緒にだけ) はエンジンに聞き (`makeProposalData`)、`road --engine-check` と同じく owner の検査を通ります。
 - 送る前に断るもの: 無い entity、停留所 (`getEdgeForEdgeObject` が区間を返さない) でも station group でもないもの (node・区間・車両)、信号など停留所でない edge object、駅の無い station group、駅の建造物の駅 (`build --remove` で消す)、2 つ以上の区間にまたがる停留所 (1 つずつ外す)、建造物の区間、路線がまだ止まる駅 (先に路線からその停留所を外すか、路線を消す)、書いたとおりに読み戻せない一覧 (区間の object、設定のつながり)。
-- 答え: `entity`、`stations` (それぞれ `id`・`name`・`side` `left` / `right`)、`group` (`id`・`name`・`stations`。駅に group が無いときは無し)、`groupKept`、`edge` (`id`・`node0`・`node1`・`objectsBefore`・`objectsAfter`)、`nodeConfigs` (設定を作り直す node。何も付けない dry run には無し)、`testSave` / `coop`、`note`。`--dry-run`: `dryRun`・`sent: false`・`checked`。`--engine-check` を付けると `verdict` (`buildable`・`buildable with warnings`・`refused`。`refused` なら `ok: false`) と、エンジンのエラーと警告も。送ったとき: `sent`、そのあと `removed` (エンジンが済んだと言い、駅が全部消えた。`entityExists` で読み戻す)、`standing` (まだある駅)、`edgeAfter` (いま元の 2 つの node の間にある区間: `id`・`objects`)。済んだのに駅が残っていればエラーです。
+- 答え: `entity`、`stations` (それぞれ `id`・`name`・`side` `left` / `right`)、`group` (`id`・`name`・`stations`。駅に group が無いときは無し)、`groupKept`、`edge` (`id`・`node0`・`node1`・`objectsBefore`・`objectsAfter`)、`nodeConfigs` (設定を作り直す node。何も付けない dry run には無し)、`testSave` / `shared`、`note`。`--dry-run`: `dryRun`・`sent: false`・`checked`。`--engine-check` を付けると `verdict` (`buildable`・`buildable with warnings`・`refused`。`refused` なら `ok: false`) と、エンジンのエラーと警告も。送ったとき: `sent`、そのあと `removed` (エンジンが済んだと言い、駅が全部消えた。`entityExists` で読み戻す)、`standing` (まだある駅)、`edgeAfter` (いま元の 2 つの node の間にある区間: `id`・`objects`)。済んだのに駅が残っていればエラーです。
 - **ゲームではまだ確認していません** (2026-11-29 に書いた): エンジンが敷き直した区間を受け取って停留所が消えるか (区間の id は変わる)、区間が両端でつながったままか。`edge.node0` / `node1` に `road --inspect-node` で見てください。
 
 ### 座標で線路を引く (`track`)
@@ -933,7 +934,7 @@ python3 tools/tf3ctl.py track --batch pieces.json [--dry-run [--engine-check]] [
   `meeting` 3 と `switchNote` が入ります (設定は送らず、分岐器はエンジンに任せます [推測]、未確認)。トンネルで使う
   名前の node には z が要ります。既存の node が分岐器になるときは、端に
   `existingSwitchWarning` も入ります (道路では分岐の設定の無い node につないでゲームが落ちました。線路でどうなるかは
-  未確認なので、まず `--dry-run --engine-check` で)。共同作業の間は `road` と同じく通ります。
+  未確認なので、まず `--dry-run --engine-check` で)。共有のゲームでは `road` と同じく通ります。
 - 答え: `ok`、`track` true、1 本なら `edge` と `edges`。`--batch` なら `pieces` (1 本ずつの端・曲がり・半径) と
   `pieceEdges` (ファイルの順の、新しい edge の id) と `namedNodes` (`@名前` ごとの node の id)。エンジンが断ったら
   `ok` false で、`error` に「the engine refused it: 」とエンジンの言葉そのもの、邪魔な物 (`hits`、頼めば
@@ -1197,7 +1198,7 @@ python3 tools/tf3ctl.py finance [--since GAMETIME] [--vehicles 601,602] [--colum
 - **書く形 (`--set-running X`・`--scale-running K`・`--set-maintenance Y`・`--scale-maintenance K`・`--set
   FIELD=X`・`--scale FIELD=K`。FIELD は `runningCosts`・`runningCostScale`・`maintenanceScale`) は試験用のセーブだけ**
   で、`road --ignore-errors` と同じ決まりです: 読み込んだセーブが試験用の名前であること (名前の無い新しいゲームは
-  `save probe-NAME` のあと `load probe-NAME`)、またはこの owner の coop の間 (どのセーブでも)、owner の検査 (ゲームを変える
+  `save probe-NAME` のあと `load probe-NAME`)、またはゲームが共有であること (どのセーブでも)、owner の検査 (ゲームを変える
   命令)。MOD の側でもセーブの名前をもう一度確認します。型には整備費の額そのものは無く `maintenanceScale` だけなので、
   `--*-maintenance` はそれを書きます。
 - 欄はその場で書き (`modelRep.get(id).metadata.maintenance.<欄> = 値`)、読み直します。`--where script` (初期設定)
@@ -1700,7 +1701,7 @@ return {
   `pcall` で捕まえられないものは MOD の側の責任です: MOD が呼ぶ api の中のエンジンの assertion、終わらない繰り返し。
 - **owner の検査。** 札が `reads` の命令は `status` と同じに送ります。それ以外は、まず読むだけの形 (`modRead`) で送り、
   MOD は何も動かさずに断り (`needsChange`)、ツールが `modChange` で送り直します。`modChange` はゲームを変える命令と
-  数えます: `"ownerCheck": true` のときは、この `--owner` が起動したゲームにだけ送り (「ゲームを変えるのは起動した owner だけ」)、`coop` の間は
+  数えます: `"ownerCheck": true` のときは、この `--owner` が起動したゲームにだけ送り (「ゲームを変えるのは起動した owner だけ」)、共有のゲームでは
   `event` と同じに通り、`status` の `lastAction` に出ます。
 - **`--read-only`。** 札が `reads` の命令だけを動かします。それ以外は、MOD が何も動かさずに `needsChange` と答え、
   ツールは送り直しません: 終了コード 4、`"refused": "not-read-only"`。`mod --list` と同じく owner の検査なしで送ります。
@@ -1736,13 +1737,13 @@ python3 tools/tf3ctl.py test my_scenario.json --excerpt 500 # 結果に残す答
 
 - **段** は命令 1 つ (`cmd`) か、ログを見ること 1 つ (`log`) です。`cmd` は `tf3ctl.py` のあとの語で、リスト (数は
   語になります) か、シェルと同じに分ける 1 つの文字列です。tf3ctl の `main` そのものを通るので、コマンドラインと同じ
-  確認が全部効きます (owner、試験用のセーブだけ、coop、設定ファイル)。台本は確認を足しも外しもしません。ほかのキー:
+  確認が全部効きます (owner、試験用のセーブだけ、共有のゲーム、設定ファイル)。台本は確認を足しも外しもしません。ほかのキー:
   `name`、`comment`、`exit` (命令が返すはずの終了コード。初期値 `0`)、`expect` (確認 1 つか、そのリスト)、
   `continueOnFail`。
 - **台本では断るもの** (何も送る前に): 確認を飛ばすフラグ (`--force`、`--user-asked`、`--other-owner-ok`、
   `--ignore-errors`。`--flag=...` の形も)、オプションで始まる命令 (`--owner` は `test` のコマンドラインに付け、全部の
   段に渡ります)、`test`、`log` (ログの段を使う)、`pointer`、`modhub publish` と `modhub publish-clear`、
-  `coop start` と `launch --coop` (coop は確認を緩めるので、人がユーザーと一緒に始める。`coop end` は通す)、`quit --kill`、`--no-kill` の無い `restart`、
+  `launch --coop` (共有のゲームを起動し、どのクライアントも変えられ、起動したクライアントは quit できないので、人がユーザーと一緒に始める。`coop start` / `end` は文を出すだけなので通す)、`quit --kill`、`--no-kill` の無い `restart`、
   `window --close-all`、`--count` の無い `--every`。全部の段を先に tf3ctl のパーサーで読むので、命令やオプションの名前の間違いは、最初の段を動かす
   前に台本を壊れた扱いにします。知らないキーも同じです (綴りを間違えた `expect` は、さもないと何も確認しません)。
   空の `steps` も同じです。
@@ -1783,7 +1784,7 @@ python3 tools/tf3ctl.py test my_scenario.json --excerpt 500 # 結果に残す答
 python3 tools/tf3ctl.py eval 'api.engine.getComponent(12345, api.type.ComponentType.NAME)'   # 読むだけ、どのセーブでも
 python3 tools/tf3ctl.py eval --file probe.lua [--depth 6] [--max-chars 200000]               # コードをファイルから
 python3 tools/tf3ctl.py eval --gs 'api.engine.getComponent(12345, api.type.ComponentType.NAME)'   # ゲームスクリプトの中で
-python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # すべてのグローバル: 試験用のセーブだけ (coop では人のセーブも --user-asked で)
+python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # すべてのグローバル: 試験用のセーブだけ (共有のゲームでは人のセーブも --user-asked で)
 ```
 
 コードはまず式として (`return CODE`)、だめなら文として compile します (文なら `return x` で値を返します)。
@@ -1821,12 +1822,12 @@ python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # すべて
 - **`--write`。** コードはすべてのグローバル (`game.interface`、`api.cmd` など) のある環境で動きます。
   - 試験用のセーブ (`testSavePrefixes`。`userSaves` の名前は除く) を読み込んでいるときだけ送ります。tf3ctl がゲームのログから読み込んだ
     セーブの名前を送り、MOD ももう一度確認します。ほかのセーブでは断ります: 終了コード 4、`"refused": "eval"`。
-  - 共同作業 (coop) の間は、coop の相手のクライアントからなら、どのセーブでも送ります (2026-11-26 から)。ただし
+  - 共有のゲームでは、どのクライアントからでも、どのセーブでも送ります。ただし
     人のセーブ (試験用の形でない名前、新しいゲーム、分からない) では、ユーザーに頼まれたときの `--user-asked` が
     要ります: コードはすべてのグローバルのある環境で動くので、本物の保存・削除に届き (下の差し替えは「できる範囲」)、
     人のセーブを上書きできるため。付けなければ tf3ctl が断ります (終了コード 4、`"refused": "coop"`、何も送らない)。
-    付けると tf3ctl が `_userAsked` を送り、MOD ももう一度確認します。ほかのクライアントの coop と、期限切れ・
-    壊れた印では、ほかのゲームを変える命令と同じく断ります。
+    付けると tf3ctl が `_userAsked` を送り、MOD ももう一度確認します。ほかの担当が占有しているゲームでは、
+    ほかのゲームを変える命令と同じく断ります。
   - ゲームを変える命令に数え (owner の検査)、答えに `saveNote` が付きます。コードが何をしたかはツールには
     分からず、保存すると残ります。
   - GUI では、速度ボタンのレシピの中でなく、プローブの `guiUpdate` の中で動きます。レシピの中でしか動かない
@@ -1889,11 +1890,14 @@ python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # すべて
 設定ファイルで `"ownerCheck": true` のとき (初期設定は切れていて、ここに書いたことはどれも断りません)。
 ゲームが動いている間、ゲームを変えるコマンド (そう数えるもの全部: `save`・`quit`・`load`・`newgame`・`speed`・`run`・
 `build`・`line`・`event`・`window`・`modhub validate` / `publish` など。`restart` の中の quit も) は、`launched.json` (下) が
-この `--owner` を指し、その pid が動いているゲームのときだけ送ります。そうでなければ、ゲームに何も書かずに断り、終了コード 4 と
-`"refused": "owner"` を返します:
+この `--owner` を指し (`humanOwners` の名前は除く。その名前で通るのは、自分の `launch --load` / `--new` の load・新しいゲームだけ)、その pid が動いているゲームなら、この確認なしで送ります。ほかの担当が占有しているゲームでは、ゲームに何も書かずに断り、
+終了コード 4 と `"refused": "owner"` を返します: `launched.json` の owner が別の owner で `humanOwners` に無く、その pid が動いているゲーム
+(またはコマンドに `--owner` が無い)。そういう owner の起動がまだメインメニューを待っている間 (`launching.json`、下) も同じで、記録が書かれる前に
+ほかのクライアントの命令が入ることはありません。
 
-- 記録の owner が別の owner (またはコマンドに `--owner` が無い)。
-- 記録が無い、または記録の pid が動いているゲームではない: tf3ctl の外、たとえば人が Steam から起動したゲーム。
+どの担当も占有していないゲームは共有です (D-20261130-13 から。下の「共有のゲーム」): 記録が無い、または記録の pid が動いているゲームでない
+(人が Steam から起動した)、owner の無い記録 (`launch --coop`)、owner が `humanOwners` の名前の記録。どのクライアントも、`--owner` があっても
+無くても、共有の決まりで変えられます。
 
 断られた `quit --kill` と `restart` が SIGKILL に進むことはありません。SIGKILL は quit を送ったプロセスにだけ送ります (その間に起動したゲームには送りません)。
 `--load` / `--new` を付けた `launch` / `restart` には `--owner` が要ります。無ければ、何も止めず起動もせずに断ります。記録を書けなかったときは、ゲームをメインメニューに置いたまま、load を送りません。読むだけのコマンド、`--dry-run` / `--list`
@@ -1903,20 +1907,19 @@ python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # すべて
 
 `--other-owner-ok` (コマンドの前) を付けると、それでも送ります。ほかのクライアントがそのゲームを使ってよいと合意したときだけ
 使います。stderr に警告、答えに `otherOwnerOk` (`launchedBy`: 記録の owner、使える記録が無ければ `none`。`why`。`owner`)、
-ゲームのログのそのコマンドの行に `(--other-owner-ok: the game of ...)` が出ます (ログの水準 1 でも)。付けたときは、`quit --kill` がそのゲームを kill することもあります。
+ゲームのログのそのコマンドの行に `(--other-owner-ok: the game of ...)` が出ます (ログの水準 1 でも)。付けたときは、`quit --kill` がそのゲームを kill することもあります。共有の決まりは広げません (共有のゲームでの拒否はそのまま)。
 
 ### 誰がゲームを起動したか (`launched.json`)
 
 owner (`--owner` か `TF3CTL_OWNER`) を付けた `launch` と `restart` は、動いているゲームを起動した owner と
 そのプロセス ID を小さなファイルに残します。tf3ctl 自身がゲームを変えるコマンドの前に読みます (上)。同じマシンの別のツールも
-読めます (たとえば、ゲームが動いている間ゲームを変えるコマンドを止める見張りが、これを読んで、起動した owner の quit だけは通す)。人が Steam から起動したゲームにはありません。
+読めます (たとえば、ゲームが動いている間ゲームを変えるコマンドを止める見張りが、これを読んで、起動した owner の quit だけは通す。`humanOwners` の owner は、tf3ctl ではその権利を持たない)。人が Steam から起動したゲームにはありません。
 
 - 場所: `$XDG_RUNTIME_DIR/tf3ctl/launched.json`。`XDG_RUNTIME_DIR` が無ければ `/tmp/tf3ctl-<uid>/launched.json`。
   フォルダは 0700、ファイルは 0600。同じフォルダの一時ファイルに書いてから置き換えるので、読む側が書きかけを見ることはありません。
 - 形: JSON 1 つ。`{"v": 1, "owner": "<owner>", "pid": <ゲームの pid>, "started_at": <epoch 秒>, "cmd": "launch", "purpose": "<文>"}`
   (`restart` でも `cmd` は `launch`。`started_at` は probe が答えた時刻。`purpose` は `--purpose` で、無ければ `""`。`load` / `newgame --purpose` で書き換わり、owner はそのまま)。途中で止まった起動 (下) から書いた記録には `"adopted": true` も付きます。
-- 共同作業の印 (上の `coop`) は、キーを 1 つ足すだけです (ほかは変わりません): `"coop": {"with": "<owner>", "reason": "<文>",
-  "since": <epoch 秒>, "until": <epoch 秒>}`。人のセーブでは `"modified": true, "changes": <回数>` も付きます。tf3ctl は `with` を 1 人の名前で書きます。読む側はリストも受けてください。人が起動したゲームでは、`owner` の無い記録になります: `{"v": 1, "pid": ..., "started_at": ..., "cmd": "coop", "coop": {...}}`。キーが無い、pid が動いているゲームでない、のどちらかなら共同作業ではありません。動いているゲームのキーで、`until` を過ぎたものと形が壊れたものは、厳しい側に倒します (下の「期限切れ・形の壊れた印」)。`coop end` はキーだけを消します (記録は残るので、人のゲームでは owner も coop も無い記録になり、無いのと同じに扱います)。ゲームが変更されていたときは、上の段に `"coopChanges": <回数>` を残します。同じゲームでまた `coop start` したとき、変更ありを言い直すためです (印ではないので、読む側は無視してよい)。
+- どの担当も占有していないゲーム: `launch --coop` は `"owner": null` と `"launchedBy": "<owner>"` (起動したクライアント。ログと `status` のため) を書きます。共有のゲームでは、変更の回数を `"sharedChanges": <回数>` に数えます。人が起動したゲームでは、クライアントが初めて変えたときに `owner` の無い記録になります: `{"v": 1, "pid": ..., "started_at": ..., "cmd": "shared", "sharedChanges": <回数>}`。読む側は、`owner` の無い記録と、owner が人だと分かっている記録を、どの担当のものでもないゲームとして扱ってください。`launchedBy` のクライアントの `coop end` は `"owner"` を書き戻します (そのクライアントのゲームに戻る)。古い共同作業の印 (`"coop": {...}`、`"coopChanges"`) は無視します。`coop end` が消します。
 - 書く: `launch` / `restart` で、probe がメインメニューで答えたあと (`--load` / `--new` の前)。pid は動いている
   `TransportFever3` のプロセス (複数あれば一番新しいもの)。owner が無ければ書かず、前のファイルを消します。
 - 消す: ゲームが止まったのを tf3ctl が見たとき。`quit` (`--kill` も、動いていなかったときも)、`restart` の中の quit、
@@ -1937,27 +1940,16 @@ owner (`--owner` か `TF3CTL_OWNER`) を付けた `launch` と `restart` は、�
 - 起動中の印: `launched.json` の隣の `launching.json`。`{"v": 1, "owner", "purpose", "cmd": "launch" | "restart", "at": <epoch 秒>, "deadline": <epoch 秒>, "id"}`。owner を付けた起動が、ゲームのプロセスを作る直前に書き (使用の記録と同じく、設定ファイルがあるときだけ。`status` に出るのもそのときだけ)、`launched.json` を書いたとき・起動が失敗したときに消します。消すのは自分が書いた印 (`id`) だけで、その間にほかの owner の起動が書いた印は残します。`deadline` は `at` にその起動の待ち時間 (`--launch-timeout`、初期設定 240 秒、多くても 1 日) と 60 秒を足した時刻です。読む側 (tf3ctl の `status` は `launching` として出す) は、`deadline` を過ぎたものと、未来の時刻のものを無視します。`deadline` の無い形 (古い tf3ctl) は、`at` から 180 秒で古いとみなします。待っている tf3ctl のプロセス番号 `"toolPid"` も入ります。その tf3ctl がゲームのプロセスを見たら、`"gamePid"` と `"gameStart"` (始まった時刻、epoch 秒) も足します。
 - 途中で止まった起動 (メインメニューを待つ間に tf3ctl が殺された) は、印を残し、`launched.json` を書きません。そのときは、次の tf3ctl の呼び出し (どの命令でも、owner の検査の前) が、印の owner と purpose で `launched.json` を書き (`"adopted": true` 付き)、使用の記録に `start` を足し (`"adopted": true` 付き)、印を消します。条件は全部: 印が残っている (`deadline` を過ぎていてもよい)、`toolPid` が印より前に始まった動いているプロセスでない (`toolPid` の無い印は、`at` から 180 秒たって初めて止まったとみなす)、動いているゲームの記録が無い、`gamePid` が動いているゲームのプロセスで、始まった時刻が `gameStart` と同じ (1 秒以内) で、コマンドラインに `--script hummer_remote_probe::/startup.lua` がある。これで、その起動の owner は `--other-owner-ok` なしで `quit` などを送れます。ほかの owner は、ほかの人の起動と同じく断られます。`gamePid` の無い印 (ゲームを見る前に tf3ctl が殺された)・使い回された pid・その script の無いゲーム (Steam から起動したもの)・その間に置き換わった印では記録を書かず、これまでどおり断ります。Windows では引き継ぎません。
 
-### ユーザーと同じゲームを使う (`coop`)
+### 共有のゲーム (どの担当も占有していないゲーム)
 
-設定ファイルで `"coop": true` のとき (初期設定は切れていて、coop の命令は断ります)。`"ownerCheck": true` も要ります。
-上の owner の確認は、ほかのクライアントをゲームから遠ざけます。そのため、ユーザーと一緒に遊ぶゲームにも、クライアントは手を出せません。`coop` はそのためのものです。ユーザーと 1 つのクライアント (その `--owner`) が、しばらくの間、動いているゲームを一緒に使います。
+設定ファイルで `"ownerCheck": true` のとき。D-20261130-13 から、どの担当も占有していないゲームは、どのクライアントも (`--owner` があっても無くても)、始める手続きも期限も無しに共有で使います: 人が Steam から起動したゲーム、`--coop` を付けて起動したゲーム、`humanOwners` にある `--owner` (人の名前。ゲームを人に渡す前に、それで起動する) で起動したゲーム。`humanOwners` にある `--owner` は、その名前で起動したゲームでも、ほかのクライアントより強い権利を持ちません (どのクライアントもその名前を名乗れるため)。下の共有の決まりのとおり、`quit`・`load`・人のセーブへの上書きはできません。クライアントが自分の `--owner` で起動したゲームは、これまでどおりそのクライアントのもので (上)、その起動の途中も同じです。
 
-```
-tf3ctl.py --owner bob coop start --reason "新しい車庫をユーザーと試す" [--minutes 60]
-tf3ctl.py --owner bob launch --load probe-x --coop --reason "..." [--minutes 60]   # 起動・読み込みのあとに共有
-tf3ctl.py --owner bob coop end
-```
-
-- `coop start` は、この owner が起動したゲームか、人が Steam から起動したゲーム (動いているゲームの記録が無い。記録は owner の無い、共同作業の印だけの形になる) に付けます。ほかの owner のゲームには付けません。ほかのクライアントの印が効いている間も付けません (`--other-owner-ok` でも同じ)。同じ owner がもう一度打つと延長です。`--reason` は必須 (1〜200 字)、`--minutes` は 1〜10080 (7 日)。延長しても、印の変更の回数は引き継ぎます。
-- 効いている間、この owner は下の少しを除く全部の命令を送れます (2026-11-26 から。セーブが残っていれば、ゲーム中の変更はそれ以上守らない): 読む命令、`camera`、`window` (`--close-all` も)、`event`、`build`、`road`、`tool`、`buy`、`line`、`terrain`、`town`、`speed`、`run`、`pause`、`calendar-speed`、ほかの MOD の命令 (`mod`。`modChange` で送るもの) など。`--user-asked` は要りません。試験用のセーブ向けの命令 (`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み・`eval --write`) も、ユーザーのセーブで通ります (`eval --write` は `--user-asked` を付けたときだけ。`eval` の節): tf3ctl が `_coop` (coop の owner) を送り、MOD はそれを試験用のセーブの名前の代わりに受けます。MOD は空白でない `_coop` をそのまま信じます (起動の記録を読めないため): tf3ctl は手で書いた `_coop` を捨て、自分の coop の検査を通ったときだけ付け直すので、検査は tf3ctl の側です。ゲームスクリプトの側の形 (`running-costs --where script`、`eval --gs`) は、これまでどおり試験用のセーブだけです: probe の設定 `gameScript` が要り、`launch` / `load` はそれを試験用のセーブにしか付けないため。`speed`・`run`・`pause`・`calendar-speed` の `--user-asked` は (古い台本のために) 受け付けますが、何も変えません。効くのは、人のセーブを読み込んでいるときの `save` と `eval --write` だけです。
-  MOD の命令 (と `event`) が何をするかは、その MOD 次第です。下の拒否は tf3ctl 自身の命令に効くもので、保存する MOD の命令は止めません。
-- `save` は試験用のセーブの名前にだけ (`testSavePrefixes`。`testSaveDigitFirst` なら数字 1 文字で始まる名前 `3-probe` も。`userSaves` の名前は除く)。ほかの名前には、`--user-asked` でも保存しません。人のセーブ (その形でない名前、新しいゲーム、分からない) が読み込まれているときは、新しい試験用の名前への保存にも `--user-asked` が要ります。
-- ユーザーがするもので断ります: `quit` (`--kill` も、`restart` の中の quit も)、`load`、`newgame`。ほかに `modhub validate` / `publish` (メインメニューだけのもので、共有のゲームの用ではない)。終了コード 4、`"refused": "coop"`、何も送りません。文に理由が出ます。
-- 読み込まれているセーブは、ゲームのログから読みます (起動から最後の `Loading game from file` / `Start new game`)。
-- 人のセーブで、ゲームを変える命令を MOD が受け取るたびに (`camera`・`window`・`speed`・`calendar-speed`・`save`・dry run は除く)、印に `"modified": true` を付け、`"changes"` を数えます。そのあと `status` と `coop end` が、共同作業で変更されていること、保存すると変更が残ることを出します。`coop end` は続けて、オートセーブには変更後の状態が入っていること、元に戻すには保存せずに名前のついたセーブを読み直すことを出します。文は `text` (英) と `textJa` (日)。
-- ほかのクライアントは、これまでどおり断ります (`--other-owner-ok` もこれまでどおり)。
-- 終わるのは、ゲームが無くなったとき (記録の pid が動いているゲームでない)、tf3ctl が記録を消したとき (quit)、`coop end` (印だけを消す。権限を減らすだけなので誰が打ってもよい)。`status` の `coop` に出ます (`active`・`with`・`minutesLeft`・`save`・`testSave`・`text` など)。
-- 期限切れ・形の壊れた印: `until` に達しても共同作業は終わらず、tf3ctl はそのために印を消したり書き換えたりしません。ユーザーがまだ遊んでいるかもしれないので、厳しい側に倒します (外のゲームの安全装置と同じ)。動いているゲームの印が期限切れ (`until` を過ぎた) か、形が壊れている (`with` が無い・空、`until` が有限の数でない・7 日より先・NaN・Infinity、印がオブジェクトでない) 間は、ゲームを起動した owner も印の `with` のクライアントも、ゲームを変える命令を一切送りません: 終了コード 4、`"refused": "coop-expired"` か `"coop-invalid"`、何も送りません (`--other-owner-ok` でも同じ)。読む命令は通ります。`coop start` (延長する。壊れた印は書き直す。変更の回数は残る) と `coop end` も通ります。ほかのクライアントの扱いは前と同じです。ただし、人が起動したゲームで、形の壊れた印から `with` が読めないときは、誰の共同作業か分からないので、どのクライアントも断ります (`"coop-invalid"`、`--other-owner-ok` でも)。`status` の `coop` に `"expired": true` か `"invalid": true` (と `why`) が付き、`text` と `textJa` に出ます。pid が動いているゲームでない印は、印ではありません (ゲームが終わった)。
+- どのクライアントも、下の少しを除く全部の命令を送れます: 読む命令、`camera`、`window` (`--close-all` も)、`event`、`build`、`road`、`tool`、`buy`、`line`、`terrain`、`town`、`speed`、`run`、`pause`、`calendar-speed`、ほかの MOD の命令 (`mod`。`modChange` で送るもの) など。`--user-asked` は要りません。試験用のセーブ向けの命令 (`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み・`eval --write`) も、ユーザーのセーブで通ります (`eval --write` は `--user-asked` を付けたときだけ。`eval` の節): tf3ctl が `_coop` (クライアントの `--owner`、無ければ `shared`) を送り、MOD はそれを試験用のセーブの名前の代わりに受けます。MOD は空白でない `_coop` をそのまま信じます (起動の記録を読めないため): tf3ctl は手で書いた `_coop` を捨て、自分の検査を通ったときだけ付け直すので、検査は tf3ctl の側です。ゲームスクリプトの側の形 (`running-costs --where script`、`eval --gs`) は、これまでどおり試験用のセーブだけです: probe の設定 `gameScript` が要り、`launch` / `load` はそれを試験用のセーブにしか付けないため。MOD の命令 (や `event`) が何をするかはその MOD 次第です: 下の拒否は tf3ctl 自身の命令のもので、保存する MOD の命令は含みません。
+- `save` は試験用のセーブの名前 (`testSavePrefixes`。`testSaveDigitFirst` なら数字 1 文字で始まる `3-probe` も。`userSaves` の名前は除く) にだけ。ほかの名前には、`--user-asked` でも書きません。人のセーブ (その形でない名前、新しいゲーム、分からない) を読み込んでいるときは、新しい試験用の名前への保存にも `--user-asked` が要ります。
+- ユーザーがするもので断ります: `quit` (`--kill` も)、`load`、`newgame`、`restart`。ほかに `modhub validate` / `publish` (メインメニューだけのもので、共有のゲームの用ではない)。終了コード 4、`"refused": "coop"` (決まりは共同作業のときのもの)、何も送りません。文に理由が出ます。`launch` は、動いているどのゲームでもと同じく「already running」で止まります (終了コード 2)。`--coop` で起動したクライアントも、取り戻すまでは quit できません: そのクライアント (記録の `launchedBy`。`humanOwners` の名前は除く) が `coop end` を送ると、記録の owner がそのクライアントに戻り (`launchedBy` は残す。答えに `"reoccupied": "<owner>"`)。そのあとは、quit だけでなく、そのクライアントのゲームとしてすべての権利 (quit・load・`userSaves` に無い名前への save) を持ちます。渡したゲームを返す流れは `coop end` → `quit` です。ほかのクライアントの `coop end` は何も取り戻しません。
+- 読み込んでいるセーブは、ゲームのログから読みます (起動のあとの最後の `Loading game from file` / `Start new game`)。
+- 人のセーブで、ゲームを変える命令を MOD が受け取るたびに (`camera`・`window`・`speed`・`calendar-speed`・`save`・dry run は除く)、起動の記録の `"sharedChanges"` を数えます。`status` の `shared` に共有のゲームが出ます (`occupied: false`・`launchedBy`・`changes`・`modified`・`save`・`testSave`・`text`・`textJa`)。変更されたあとは、保存すると変更が残ることも出ます。`coop end` は同じ文に続けて、オートセーブには変更後の状態が入っていること、元に戻すには保存せずに名前のついたセーブを読み直すことを出し、回数を 0 に戻します。
+- `coop start`・`coop end`・`launch --coop` は古い台本のために残しています: 終了コード 0 で、stderr と `coopNote` / `coopNoteJa` に「no longer needed (D-20261130-13)」の文を出します。`--reason` と `--minutes` は受け付けますが、何も変えません。`coop start` は何も変えず、`launch --coop` は上のとおりゲームを起動します。`launch --coop` を打ったクライアントの `coop end` は、そのゲームを取り戻します (上)。記録に残った古い共同作業の印 (`"coop": {...}`) は無視し、設定の `coop` の項目も何も変えません。
 
 ### 環境変数
 
@@ -1975,9 +1967,9 @@ tf3ctl.py --owner bob coop end
   (`:`。Windows では `;`) (`--lang` を参照)。
 - `TF3_ASSUME_RUNNING`: 空でない値なら、プロセス一覧を見ずにゲームが動いているとみなします。`state` は終了・落ちた
   とは読まず (ログで決める)、メインメニューの hello がゲームのプロセスの起動より新しいかも確認しません。テスト用と、
-  プロセス一覧にゲームが出ない環境 (コンテナ、別のマシン) 向けです。owner の検査と coop の印による拒否は、
+  プロセス一覧にゲームが出ない環境 (コンテナ、別のマシン) 向けです。owner の検査と共有のゲームの拒否は、
   これまでどおりゲームのプロセスを探します。プロセス一覧にゲームが出ないと、この 2 つはどの命令も通します
-  (`ownerCheck` でも coop でも断りません)。`road --ignore-errors` のあとの強制の印 (保存は `probe-force-*` の名前だけ)
+  (`ownerCheck` では断りません)。`road --ignore-errors` のあとの強制の印 (保存は `probe-force-*` の名前だけ)
   も同じで、プロセスが見えないと効きません。
 - `TF3CTL_CONFIG`、`XDG_CONFIG_HOME`: 設定ファイル (「設定ファイル」を参照)。
 - `XDG_STATE_HOME`: `modhub publish` の印の置き場所 (`tf3ctl/publish_pending.json`。既定 `~/.local/state`)。
@@ -1992,17 +1984,18 @@ tf3ctl.py --owner bob coop end
 
 | 項目 | 初期設定 | 入れると / 値 |
 |---|---|---|
-| `ownerCheck` | `false` | ゲームを変える命令は、その `--owner` が起動したゲームにだけ届く (下記) |
-| `coop` | `false` | `coop start` / `end` と `launch --coop`。切れていると断ります (終了コード 4、`"refused": "config"`)。`ownerCheck` が true であることが要ります。`coop` だけを入れたファイルは、読めないファイルとして扱います |
-| `testSavePrefixes` | `["probe-"]` | 試験用セーブとみなす名前の前置き。`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み・`eval --write` の検査のほか、coop の間に `save` が書ける名前、`--param hummer_remote_probe:gameScript=2` を付けて読み込めるセーブ、coop の命令を人のゲームへの変更として数えるかにも効きます |
+| `ownerCheck` | `false` | ゲームを変える命令は、その `--owner` が起動したゲームにだけ届く。どの担当も占有していないゲームは共有の決まりで共有 (下記) |
+| `humanOwners` | `[]` | クライアントでなく人の `--owner` の名前。その名前で起動したゲームは共有で、その `--owner` も共有の決まりでだけ使える |
+| `coop` | `false` | 効き目なし (D-20261130-13)。古いファイルが読めるように、読むだけ |
+| `testSavePrefixes` | `["probe-"]` | 試験用セーブとみなす名前の前置き。`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み・`eval --write` の検査のほか、共有のゲームで `save` が書ける名前、`--param hummer_remote_probe:gameScript=2` を付けて読み込めるセーブ、共有のゲームの命令を人のゲームへの変更として数えるかにも効きます |
 | `testSaveDigitFirst` | `false` | 数字 1 文字で始まる名前 (`3-probe`) も試験用セーブにする |
-| `userSaves` | `[]` | 人のセーブの名前の一覧 (名前全体で照らし、ASCII の大文字小文字は区別しない。`.sav` は付けても付けなくてもよい)。`testSavePrefixes` の前置きや数字の規則に当たっても試験用セーブにしません (`aom-ops-` の下の `["aom-ops-hard-2-unlock"]` など)。上の検査はどれも人のセーブとして扱います。tf3ctl は規則と一緒にこの一覧を MOD に送り、MOD の側でも確認します (古い tf3ctl は送らないので、MOD の側では一覧なしになります)。`save` は coop の中でも外でもこの名前に書きません: この名前への `save`、名前なしの `save` で読み込み中のセーブがこの名前か分からないときは断ります (終了コード 4、`"refused": "user-save"`、何も送らない。`--other-owner-ok`・`--user-asked` でも同じ)。MOD の側でも断ります |
+| `userSaves` | `[]` | 人のセーブの名前の一覧 (名前全体で照らし、ASCII の大文字小文字は区別しない。`.sav` は付けても付けなくてもよい)。`testSavePrefixes` の前置きや数字の規則に当たっても試験用セーブにしません (`aom-ops-` の下の `["aom-ops-hard-2-unlock"]` など)。上の検査はどれも人のセーブとして扱います。tf3ctl は規則と一緒にこの一覧を MOD に送り、MOD の側でも確認します (古い tf3ctl は送らないので、MOD の側では一覧なしになります)。`save` は共有のゲームでもそうでなくてもこの名前に書きません: この名前への `save`、名前なしの `save` で読み込み中のセーブがこの名前か分からないときは断ります (終了コード 4、`"refused": "user-save"`、何も送らない。`--other-owner-ok`・`--user-asked` でも同じ)。MOD の側でも断ります |
 | `pointer` | `false` | `pointer` 命令 |
 | `eval` | `false` | `eval` 命令 (動いているゲームに Lua のコードを送る。「ゲームの中で Lua を動かす」) |
 | `officialModsByDefault` | `false` | 新しいゲーム (`newgame`、`launch` / `restart --new`) を、入っている公式の MOD (`ug_*`) も入れて始める。`--remove` で 1 つ外せる |
 | `modhub.validateFolders` / `publishFolders` / `publishedIds` | 空 | `modhub validate` / `publish` が受け付ける staging のフォルダと、mod.io にすでにあるフォルダとその id |
 
-`_` で始まる項目は注釈です。ほかの知らない項目、型の違う値、JSON として読めない中身、`ownerCheck` の無い `coop`、
+`_` で始まる項目は注釈です。ほかの知らない項目、型の違う値、JSON として読めない中身、名前のリストでない `humanOwners`、
 `TF3CTL_CONFIG` が指す無いファイルは、ファイル全体を読めないものとして扱い、tf3ctl はどの命令も動かしません。
 理由を stderr と JSON (`"ok": false`、`"refused": "config-broken"`、`"config": {"path", "state": "broken", "error"}`) に出し、
 何も送らずに終了コード 2 で終わります (書き間違いで検査がゆるむことも、気づかれずに動き続けることもありません)。
@@ -2013,8 +2006,8 @@ MOD はこのファイルを読めないので、試験用セーブの名前と 
 **デバッグ命令**は、プレイヤーにはできない形でゲームを変えます: `stock set`・`steps`・`money`・`town develop` /
 `size` / `connect`・`company init`・`running-costs` の書き込み・`lights --off`・`stop --remove`・`road --ignore-errors`・
 `eval --write`。どれも試験用のセーブ向けですが、読み込んだセーブの名前 (`testSavePrefixes`。`userSaves` の名前は除く) を確認するのは
-`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み と `eval --write` の 5 つだけです (この owner の coop の
-間は、人のセーブでも通ります)。ほかは、デバッグのツールとしてどのセーブにも届きます (owner の
+`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み と `eval --write` の 5 つだけです (共有のゲームでは、
+人のセーブでも通ります)。ほかは、デバッグのツールとしてどのセーブにも届きます (owner の
 検査はふつうどおり)。答え (dry run を除く) に `saveNote` が付きます: セーブの中身が変わり、保存すると変更が残ります
 (`running-costs` は、その起動の間の車両の型。`eval --write` は、コードがしたこと)。
 

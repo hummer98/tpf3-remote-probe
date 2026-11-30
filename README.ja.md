@@ -117,7 +117,7 @@ tf3ctl.py quit
 | テストの台本 | `test FILE` (命令と、その答えとゲームのログの確認を並べた JSON。0 で通過、5 で失敗) |
 | ゲームの中の Lua | `eval 'CODE'` (読むだけ。値を JSON で返す。`--gs` はゲームスクリプトの中)、`eval --write` (試験用のセーブだけ)。初期設定は切 (設定ファイルの `"eval": true`) |
 | ログとファイル | `log`、`keep-log`、`clean`、`restore-profile` |
-| 複数のクライアントで使う | `--owner`、`coop`、`config`、`modhub` (メインメニューからのマイ MOD と mod.io へのアップロード) |
+| 複数のクライアントで使う | `--owner`、`config`、`modhub` (メインメニューからのマイ MOD と mod.io へのアップロード) |
 
 ### 自分の MOD の命令
 
@@ -132,8 +132,8 @@ MOD は自分の命令を足せます。命令の表を返す `content/remote_pr
 
 | キー | 既定 | 入れる・決めると |
 |---|---|---|
-| `ownerCheck` | 切 | ゲームを変える命令は、その `--owner` が起動したゲームにだけ届く |
-| `coop` | 切 | `coop start` / `end`: 人と 1 つのクライアントでゲームを共有する (`ownerCheck` が要る) |
+| `ownerCheck` | 切 | ゲームを変える命令は、その `--owner` が起動したゲームにだけ届く。クライアントが自分の `--owner` で起動していないゲーム (Steam から起動したもの、`humanOwners` の名前で起動したもの) は共有で、どのクライアントも共有の決まりで使える: 人のセーブには上書きしない、`quit` / `load` / `newgame` / `restart` は人のもの |
+| `humanOwners` | `[]` | クライアントでなく人の `--owner` の名前。その名前で起動したゲームは共有で、その `--owner` も共有の決まりでだけ使える |
 | `testSavePrefixes` | `["probe-"]` | 試験用のセーブとみなす名前 |
 | `testSaveDigitFirst` | 切 | 数字 1 文字で始まる名前 (`3-probe`) も試験用のセーブ |
 | `pointer` | 切 | `pointer` の命令 |
@@ -179,7 +179,7 @@ MOD は自分の命令を足せます。命令の表を返す `content/remote_pr
 
 `tools/tf3ctl_mcp.py` は、同じ命令を MCP (Model Context Protocol) のツールとして見せます。MCP のサーバーを使える
 クライアント向けです。stdio の薄い包みで、ツール 1 つが `tf3ctl.py` の命令を 1 回動かし、JSON の答え・終了コード・
-stderr を返します。ツールの一覧は `tf3ctl.py` 自身のオプションから作り、tf3ctl の検査 (owner、試験用のセーブ、coop、
+stderr を返します。ツールの一覧は `tf3ctl.py` 自身のオプションから作り、tf3ctl の検査 (owner、試験用のセーブ、共有のゲーム、
 設定ファイル) はコマンドラインと同じく効きます。Python 3.8 以上、標準ライブラリだけです。Claude Code と Codex は
 `tf3ctl.py` をそのまま使うこともできます。どちらでも [AGENTS.md](AGENTS.md) の決まりは同じです。
 
@@ -191,7 +191,7 @@ claude mcp add tf3ctl -- python3 /path/to/tools/tf3ctl_mcp.py --owner my-agent
 - ツールの名前は命令の `-` と空白を `_` にしたものです: `keep_log`、`stock_set`、`town_develop`。引数は長いオプションから
   `--` を取ったものです (`dry_run: true`、`add: ["my_mod"]`)。
 - 外したもの: `pointer` (この機械のポインタを動かす) と `modhub publish` / `publish-clear` (アップロードは人の手順)。
-  `--other-owner-ok` も出していません。人が起動したゲームでは、その人と `coop start` で。`vehicles` / `persons` の
+  `--other-owner-ok` も出していません。人が起動したゲームは、それが無くても共有です。`vehicles` / `persons` の
   `every` には `count` が要ります。
 - 呼び出しは 1 つずつです。長い呼び出し (`run`) の間はほかを待たせ、クライアントからの取り消しでは止まりません。
 - 呼び出しは、命令自身の `--timeout` の値のぶんだけ待ちます。長い命令 (`launch`、`run`) では、クライアントのツールの
