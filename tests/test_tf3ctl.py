@@ -7015,12 +7015,25 @@ class SharedTest(unittest.TestCase):
 
     # 4: the coop commands are harmless, old marks are ignored
     def test_4_coop_start_end_and_launch_coop_only_say_they_are_not_needed(self):
-        for argv in (["coop", "start"], ["coop", "start", "--reason", "x", "--minutes", "99999"], ["coop", "end"]):
+        for argv in (["coop", "start"], ["coop", "start", "--reason", "x", "--minutes", "99999"]):
             for owner in (["--owner", "alice"], []):
                 code, out, err = self.main(owner + argv)
                 self.assertEqual(code, 0, argv)
-                self.assertEqual(json.loads(out)["coopNote"], tf3ctl.COOP_GONE_NOTE)
+                res = json.loads(out)
+                self.assertEqual((res["coopNote"], res["coopNoteJa"]), (tf3ctl.COOP_GONE_NOTE, tf3ctl.COOP_GONE_NOTE_JA))
                 self.assertIn("no longer needed: games not occupied by a role are always shared (D-20261130-13)", err)
+        # coop end still resets the count (and takes a launch --coop game back): it says so, not "not needed"
+        for owner in (["--owner", "alice"], []):
+            code, out, err = self.main(owner + ["coop", "end"])
+            self.assertEqual(code, 0, owner)
+            res = json.loads(out)
+            self.assertEqual((res["coopNote"], res["coopNoteJa"]), (tf3ctl.COOP_END_NOTE, tf3ctl.COOP_END_NOTE_JA))
+            self.assertIn("note: coop end: the change count is back to 0 (the game has one count: other clients' "
+                          "changes too); a game no role occupies is always shared (D-20261130-13)", err)
+            self.assertNotIn("no longer needed", err)
+            self.assertIn("0 に戻しました", res["coopNoteJa"])
+            self.assertIn("ほかの担当の分も", res["coopNoteJa"])
+            self.assertNotIn("もう要りません", res["coopNoteJa"])
         self.assertFalse(os.path.exists(tf3ctl.launched_path()), "coop start writes no mark")
         tf3ctl.game_pids = lambda: []  # no game: still harmless
         self.assertTrue(tf3ctl.coop_start()["ok"])
@@ -7157,7 +7170,9 @@ class SharedTest(unittest.TestCase):
         res = json.loads(out)
         self.assertEqual(res["reoccupied"], "alice")
         self.assertEqual(res["shared"]["changes"], 3, "the summary first, as before")
-        self.assertIn("no longer needed", err)
+        self.assertEqual(res["coopNote"], tf3ctl.COOP_END_NOTE)
+        self.assertIn("the change count is back to 0", err)
+        self.assertNotIn("no longer needed", err)
         self.assertIn("alice's again", err)
         rec = self.rec()
         self.assertEqual((rec["owner"], rec["launchedBy"]), ("alice", "alice"))
@@ -7221,14 +7236,27 @@ class SharedTest(unittest.TestCase):
                          (2, True, "aom-eu-1900", False))
         self.assertIn("changed this game 2 times", note["text"])
         self.assertIn("2 回変更しました。保存すると変更が残ります", note["textJa"])
-        # status carries it
+        # status carries it, with how to go back and the autosave: the person is told status's line as it is
         with unittest.mock.patch.object(tf3ctl, "send", lambda *a, **k: {"ok": True}):
             code, out, _ = self.main(["--owner", "alice", "status"])
-        self.assertEqual(json.loads(out)["shared"]["changes"], 2)
+        st = json.loads(out)["shared"]
+        self.assertEqual(st["changes"], 2)
+        self.assertIn("saving keeps the changes", st["text"])
+        self.assertIn("The autosave (every 10 minutes) has the changed game", st["text"])
+        self.assertIn("to go back, do not save, and load a named save again", st["text"])
+        self.assertIn("保存すると変更が残ります", st["textJa"])
+        self.assertIn("オートセーブ（10 分ごと）には変更後の状態が入っています", st["textJa"])
+        self.assertIn("元に戻すには、保存せずに、名前のついたセーブを読み直してください", st["textJa"])
         end = tf3ctl.coop_end()
         self.assertEqual(end["shared"]["changes"], 2)
-        self.assertIn("load a named save again", end["shared"]["text"])
-        self.assertIn("オートセーブ（10 分ごと）には変更後の状態が入っています", end["shared"]["textJa"])
+        self.assertEqual((end["shared"]["text"], end["shared"]["textJa"]), (st["text"], st["textJa"]),
+                         "coop end gives the same line as status")
+        self.assertEqual(end["coopNote"], tf3ctl.COOP_END_NOTE)
+        # back to 0: the line has no change part any more (status and coop end alike)
+        self.assertNotIn("modified", tf3ctl.shared_note()["shared"])
+        for line in (tf3ctl.shared_note()["shared"], tf3ctl.coop_end()["shared"]):
+            self.assertNotIn("named save", line["text"])
+            self.assertNotIn("オートセーブ", line["textJa"])
         self.assertNotIn("sharedChanges", self.rec())
         self.assertEqual(tf3ctl.shared_note()["shared"]["changes"], 0, "counted anew")
         self.sent("build", {"res": "x"})
@@ -8591,10 +8619,12 @@ class ConfigDefaultsTest(unittest.TestCase):
         for text in (None, '{"coop": true, "ownerCheck": true}', '{"coop": false}'):
             if text is not None:
                 self.write_config(text)
-            for argv in (["--owner", "a", "coop", "start", "--reason", "x"], ["--owner", "a", "coop", "end"]):
+            for argv, note, said in ((["--owner", "a", "coop", "start", "--reason", "x"], tf3ctl.COOP_GONE_NOTE,
+                                      "no longer needed"),
+                                     (["--owner", "a", "coop", "end"], tf3ctl.COOP_END_NOTE, "back to 0")):
                 code, res, err = self.ctl(*argv)
-                self.assertEqual((code, res["ok"], res["coopNote"]), (0, True, tf3ctl.COOP_GONE_NOTE), (text, argv))
-                self.assertIn("no longer needed", err)
+                self.assertEqual((code, res["ok"], res["coopNote"]), (0, True, note), (text, argv))
+                self.assertIn(said, err)
 
     def test_test_saves_are_probe_names_only(self):
         for name in ("probe-x", "probe-flat-base", "/s/probe-x.sav"):

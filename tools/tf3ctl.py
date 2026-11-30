@@ -184,8 +184,8 @@ mod's hello file and waits for the answer file. Answers carry one JSON string; t
             # when that has none, --previous-revision N; the page's name, summary and description are kept unless
             # --update-metadata, which replaces them with modinfo.json's)
   tf3ctl.py modhub publish-clear --yes       # remove that mark, after looking at mod.io
-  tf3ctl.py coop start | coop end           # not needed (D-20261130-13): exit 0 with a note; end shows the shared
-            # game's change count (and how to go back) and puts it back to 0
+  tf3ctl.py coop start | coop end           # start: not needed (D-20261130-13), exit 0 with a note; end shows the
+            # shared game's change count (and how to go back, as status) and puts it back to 0, other clients' too
 
 The configuration file ($TF3CTL_CONFIG, else $XDG_CONFIG_HOME/tf3ctl/config.json, else ~/.config/tf3ctl/config.json;
 tools/config.example.json shows every key and its default) turns on what only some setups want: ownerCheck (the
@@ -235,9 +235,10 @@ the real save). gameScript=2 is still for test saves only. The rest goes, withou
 calendar-speed, window --close-all, the debug commands, and the test-save-only ones (road --ignore-errors, lights
 --off, stop --remove, running-costs writes) on the person's save too (the mod is told the game is shared: _coop,
 the --owner or "shared"; tf3ctl names it, a _coop written by hand is dropped). A game-changing command on a person's
-save counts in the record ("sharedChanges"); status says so, and coop end says it (saving keeps the changes; to go
-back, load the named save without saving) and puts the count back to 0. coop start / end and launch --coop are kept
-for old scripts and only print the note; an old "coop" mark in the record is ignored.
+save counts in the record ("sharedChanges"); status says so (saving keeps the changes; the autosave has them; to go
+back, load the named save without saving), and coop end says the same and puts the count back to 0 (the game's one
+count). coop start and launch --coop are kept for old scripts and print the "no longer needed" note; coop end prints
+that the count is back to 0. An old "coop" mark in the record is ignored.
 
 Several tool processes may run at once (e.g. a long run plus status calls): a lock makes them write the single
 command file one after another, each waiting until the mod has picked its command up.
@@ -1129,6 +1130,12 @@ COOP_NOT_SENT = {"modhubValidate", "modhubPublish"}
 COOP_UNCOUNTED = {"camera", "window", "speed", "save", "calendarSpeedSet"}  # they leave the world as it was
 COOP_GONE_NOTE = "no longer needed: games not occupied by a role are always shared (D-20261130-13)"
 COOP_GONE_NOTE_JA = "もう要りません。担当が占有していないゲームは、いつでも共有です（D-20261130-13）"
+# coop end still does something (it resets the count, and takes a launch --coop game back), so it does not say it is
+# not needed: it says what it did, and that the count is the game's, not the client's
+COOP_END_NOTE = ("end: the change count is back to 0 (the game has one count: other clients' changes too); a game "
+                 "no role occupies is always shared (D-20261130-13)")
+COOP_END_NOTE_JA = ("変更の回数を 0 に戻しました（回数はゲームに 1 つで、ほかの担当の分も 0 に戻ります）。担当が占有していない"
+                    "ゲームは、いつでも共有です（D-20261130-13）")
 SHARED_MARK = "shared"  # _coop for the mod when the client has no --owner (the mod takes any non-blank name)
 LOADED_ANCHORS = (b"Application startup", b"Loading game from file", b"Start new game")
 USER_ASKED = False  # set by main from --user-asked (a shared game with a person's save loaded: save, eval --write)
@@ -2981,10 +2988,11 @@ def shared_count(rec):
     return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
 
 
-def shared_summary(rec, pids, ending=False):
+def shared_summary(rec, pids):
     """status / coop start / coop end: the running game as shared (no role occupies it, D-20261130-13) in one line
     (text, and textJa for the person), or None when it is not shared (ownerCheck off, another role's game, no game).
-    ending (coop end): the line says how to go back when clients changed the game."""
+    Once clients changed the game, the line also says how to go back, the same in status as in coop end: the rule
+    is to pass status's line to the person as it is, and coop end only when the count should go back to 0."""
     if not CONFIG["ownerCheck"] or not pids or occupant(rec, pids) is not None:
         return None
     mine = rec if rec is not None and rec.get("pid") in pids else None
@@ -3000,19 +3008,18 @@ def shared_summary(rec, pids, ending=False):
         out["modified"] = True
         text += "; clients changed this game %d times: saving keeps the changes" % n
         ja += "。担当がこのゲームを %d 回変更しました。保存すると変更が残ります" % n
-        if ending:
-            text += (". The autosave (every 10 minutes) has the changed game: to go back, do not save, and load a "
-                     "named save again")
-            ja += "。オートセーブ（10 分ごと）には変更後の状態が入っています。元に戻すには、保存せずに、名前のついたセーブを読み直してください"
+        text += (". The autosave (every 10 minutes) has the changed game: to go back, do not save, and load a "
+                 "named save again")
+        ja += "。オートセーブ（10 分ごと）には変更後の状態が入っています。元に戻すには、保存せずに、名前のついたセーブを読み直してください"
     out.update(text=text, textJa=ja)
     return out
 
 
-def coop_gone(out):
-    """coop start / end and launch --coop: the note that they are not needed any more, in the answer and on
-    stderr."""
-    print("note: coop " + COOP_GONE_NOTE, file=sys.stderr)
-    out.update(coopNote=COOP_GONE_NOTE, coopNoteJa=COOP_GONE_NOTE_JA)
+def coop_gone(out, note=COOP_GONE_NOTE, note_ja=COOP_GONE_NOTE_JA):
+    """coop start and launch --coop: the note that they are not needed any more (coop end: what it did, note and
+    note_ja), in the answer and on stderr."""
+    print("note: coop " + note, file=sys.stderr)
+    out.update(coopNote=note, coopNoteJa=note_ja)
     return out
 
 
@@ -3042,13 +3049,13 @@ def coop_end():
     mark (coop, coopChanges) goes from the record too. Sent by the role that started the game with launch --coop
     (its launchedBy), it also takes the game back: the record's owner becomes that role again (launchedBy kept), so
     that it can quit the game once the person is done (coop end, quit, then say the game is free). From anyone
-    else nothing more. Exit 0, with the "no longer needed" note."""
+    else nothing more. Exit 0, with the note that the count went back to 0 (COOP_END_NOTE)."""
     out = {"ok": True}
     try:
         with launched_lock():
             rec, _ = read_launched()
             pids = game_pids()
-            summary = shared_summary(rec, pids, ending=True)
+            summary = shared_summary(rec, pids)
             if summary:
                 out["shared"] = summary
             back = hands_back(rec, pids)
@@ -3062,7 +3069,7 @@ def coop_end():
                 out["launchedFile"] = write_running_record(record)
     except OSError as e:
         raise ToolError("coop end: could not change the launch record %s: %s" % (launched_path(), e))
-    return coop_gone(out)
+    return coop_gone(out, COOP_END_NOTE, COOP_END_NOTE_JA)
 
 
 def shared_note_change():
@@ -8146,14 +8153,15 @@ def make_parser():
                    "--ignore-errors in this run of the game, only " + FORCED_SAVE_PREFIX + "* names")
     v.add_argument("--user-asked", action="store_true", help="on a shared game with a person's save loaded: save to a "
                    "new test save's name, only when the user asked for it")
-    cp = sub.add_parser("coop", help="no longer needed (D-20261130-13): games no role occupies are always shared. "
-                        "start: harmless, shows the shared game's change count; end: shows it and resets it")
+    cp = sub.add_parser("coop", help="games no role occupies are always shared (D-20261130-13). start: no longer "
+                        "needed, harmless, shows the shared game's change count; end: shows it and resets it to 0")
     cps = cp.add_subparsers(dest="coop_action", required=True)
     cst = cps.add_parser("start", help="harmless: prints the note and the shared game's change count")
     cst.add_argument("--minutes", type=int, default=60, help="no effect (kept for old scripts)")
     cst.add_argument("--reason", help="no effect (kept for old scripts)")
-    cps.add_parser("end", help="says whether the shared game was changed (and how to go back), then resets the count; "
-                   "from the client that ran launch --coop, also takes that game back so it may quit it")
+    cps.add_parser("end", help="says whether the shared game was changed (and how to go back, as status does), then "
+                   "resets the count to 0 (the game's one count, other clients' changes too); from the client that "
+                   "ran launch --coop, also takes that game back so it may quit it")
     stp = sub.add_parser("state", help="where the game is (menu, loading, ...), from its log; needs no mod")
     stp.add_argument("--crashed", action="store_true",
                      help="print nothing; exit 0 only when the game sits in its Fatal Error dialog after a crash "

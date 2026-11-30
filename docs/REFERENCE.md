@@ -2225,12 +2225,14 @@ on a game launched with that name: any client can name itself so, so it gets the
 - On a person's save, each game-changing command the mod took (not `camera`, `window`, `speed`, `calendar-speed`,
   `save`, nor a dry run) counts `"sharedChanges"` in the launch record. `status` shows the shared game in `shared`
   (`occupied: false`, `launchedBy`, `changes`, `modified`, `save`, `testSave`, `text`, `textJa`): once it was
-  changed, that saving keeps the changes. `coop end` gives the same line and adds that the autosave has the
-  changed game and that to go back the user loads a named save without saving; then it puts the count back to 0.
-- `coop start`, `coop end` and `launch --coop` are kept for old scripts: exit 0, the note "no longer needed
-  (D-20261130-13)" on stderr and in `coopNote` / `coopNoteJa`. `--reason` and `--minutes` are taken and do nothing.
-  `coop start` changes nothing; `launch --coop` starts the game as above; `coop end` from the client that ran
-  `launch --coop` also takes that game back (above). An old coop mark in the record
+  changed, that saving keeps the changes, that the autosave has the changed game, and that to go back the user
+  loads a named save without saving. `coop end` gives the same line, then puts the count back to 0 (the game has
+  one count, so other clients' changes go to 0 too).
+- `coop start` and `launch --coop` are kept for old scripts: exit 0, the note "no longer needed (D-20261130-13)"
+  on stderr and in `coopNote` / `coopNoteJa`. `--reason` and `--minutes` are taken and do nothing. `coop start`
+  changes nothing; `launch --coop` starts the game as above. `coop end` exits 0 with its own note there, that the
+  change count is back to 0 (other clients' changes too) and that a game no role occupies is always shared; from
+  the client that ran `launch --coop` it also takes that game back (above). An old coop mark in the record
   (`"coop": {...}`) is ignored, and the configuration key `coop` does nothing.
 
 ### Environment
