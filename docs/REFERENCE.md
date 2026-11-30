@@ -263,6 +263,14 @@ New games start with the base tutorial off (`:guideSystemConfig.tutorial=1`), si
 through it; `--tutorial` keeps the base default (on), and an explicit `--param :guideSystemConfig.tutorial=N` wins.
 The same holds for the `newgame` command.
 
+A save or new game the game cannot start (a mod the save needs is missing, for example) makes the engine log
+`Could not init game` with an `errorMsg`, and the main menu comes back without a new probe (PROBE-E3). `launch` /
+`restart` with `--load` / `--new` and `load` / `newgame` then end at once with exit 1, `"loadError"` (the
+`errorMsg`) and `"error"` in the answer (`launch` / `restart` print both on stderr too), instead of waiting out `--timeout`; for a save, `"hint"` says
+to compare the mods it needs (`info <save>`, its `mods`) with the ones installed, or to load it with `--remove` for
+a mod that is gone. Only a log line written after the load was sent counts. The menu probe answers again afterwards
+(`status`, `quit`, another `load`): it had stopped for the load's hand-over (PROBE-E2).
+
 `--lang CODE` starts the game in another language (`de`, `en`, `ja`, ... or `pt_BR`, `zh_CN`, `zh_TW`; a code the
 install's `base/strings` lacks is refused; when the install is not found, a code outside the base game's 13 languages
 is refused), e.g. to see a mod's texts fall back to English. The game takes its language only from `profile.lua`
@@ -1927,8 +1935,8 @@ python3 tools/tf3ctl.py test my_scenario.json --excerpt 500 # characters of each
 - **Refused in a scenario**, before anything is sent: the flags that skip a check (`--force`, `--user-asked`,
   `--other-owner-ok`, `--ignore-errors`, also as `--flag=...`); a first word that is an option (`--owner` goes on
   the `test` command line, and is given to every step); `test`; `log` (use a log step); `pointer`; `modhub publish`
-  and `modhub publish-clear`; `launch --coop` (it starts a shared game, which every client may change and its
-  launcher cannot quit: a person starts it beside the user; `coop start` only prints a note, `coop end`
+  and `modhub publish-clear`; `launch --coop` (it starts a shared game, which every client may change: a person
+  starts it beside the user; `coop start` only prints a note, `coop end`
   puts the shared game's change count back to 0; both are allowed); `quit --kill`; `restart` without `--no-kill`; `window --close-all`; `--every`
   without `--count`. Every step is parsed by tf3ctl's parser first, so a wrong
   name or option breaks the scenario before its first step runs. Unknown keys break it too (a misspelt `expect`
@@ -2113,18 +2121,21 @@ record; `why`; `owner`), and the game's log line for the command says `(--other-
 `launch` and `restart` with an owner (`--owner` or `TF3CTL_OWNER`) leave a small record of which owner started the
 running game and its process id. tf3ctl itself reads it before game-changing commands (above), and other tools
 on the same machine may too: a guard that holds back game-changing commands while the game runs can read it and
-still let the owner who started the game quit it (an owner of `humanOwners` gets no such right in tf3ctl). A game
-started by hand from Steam has no record.
+still let the owner who started the game quit it (its `launchedBy`; tf3ctl lets that client quit the game even
+when it is shared, D-20261130-17, but nothing else). A game started by hand from Steam has no record.
 
 - Where: `$XDG_RUNTIME_DIR/tf3ctl/launched.json`, or `/tmp/tf3ctl-<uid>/launched.json` without `XDG_RUNTIME_DIR`.
   The folder is 0700 and the file 0600; it is written to a temporary file in the same folder and renamed over the
   old one, so a reader never sees half of it.
 - What: one JSON object, `{"v": 1, "owner": "<owner>", "pid": <the game's pid>, "started_at": <epoch seconds>,
-  "cmd": "launch", "purpose": "<text>"}` (`cmd` is `launch` for `restart` too; `started_at` is when the probe
-  answered; `purpose` is `--purpose`, `""` without it, and `load` / `newgame --purpose` replace it while the owner
-  stays). A record written from a launch stopped midway (below) also has `"adopted": true`.
-- A game no role occupies: `launch --coop` writes `"owner": null` and `"launchedBy": "<owner>"` (who ran it, for
-  logs and `status`). On a shared game the change count is `"sharedChanges": <count>`; a game a person started gets
+  "cmd": "launch", "purpose": "<text>", "launchedBy": "<owner>"}` (`cmd` is `launch` for `restart` too;
+  `started_at` is when the probe answered; `purpose` is `--purpose`, `""` without it, and `load` / `newgame
+  --purpose` replace it while the owner stays; `launchedBy` is the launching `--owner` on every launch since
+  D-20261130-17, also one of `humanOwners`, and stays when the owner goes: who may quit the game while it is
+  shared). A record written from a launch stopped midway (below) also has `"adopted": true` (and `launchedBy`, the
+  mark's owner). A record of an older tf3ctl has no `launchedBy`: its `owner` stands for it.
+- A game no role occupies: `launch --coop` writes `"owner": null` and keeps `"launchedBy": "<owner>"` (who ran it:
+  that client may quit it, D-20261130-17; also for logs and `status`). On a shared game the change count is `"sharedChanges": <count>`; a game a person started gets
   a record without `owner` once a client changes it: `{"v": 1, "pid": ..., "started_at": ..., "cmd": "shared",
   "sharedChanges": <count>}`. A reader takes a record without `owner`, or with an owner it knows is a person, as no
   role's game. `coop end` from the `launchedBy` client writes `"owner"` back (the game is that client's again). An old
@@ -2194,8 +2205,8 @@ With `"ownerCheck": true` in the configuration file. Since D-20261130-13 a game 
 client, with or without `--owner`, with no start and no time limit: a game a person started from Steam, a game
 launched with `--coop`, or one launched with an `--owner` listed in `humanOwners` (a person's name: launch with it
 before handing the game over). An `--owner` listed in `humanOwners` has no more rights than any other client, even
-on a game launched with that name: any client can name itself so, so it gets the shared rules below (no `quit`,
-`load` or saving over the person's save). A game a client launched with its own `--owner` stays that client's
+on a game launched with that name: any client can name itself so, so it gets the shared rules below (no `load`
+or saving over the person's save; only the launcher's `quit`, below). A game a client launched with its own `--owner` stays that client's
 (above), and so does a launch of it still under way.
 
 - Every client may send every command but the few below: reading commands, `camera`, `window` (`--close-all`
@@ -2212,14 +2223,31 @@ on a game launched with that name: any client can name itself so, so it gets the
 - `save` only to a test save's name (`testSavePrefixes`, and with `testSaveDigitFirst` one digit first,
   `3-probe`; never a name in `userSaves`); never another name, not even with `--user-asked`. With a person's save
   loaded (a name not of that kind, a new game, or unknown), a save to a new test name needs `--user-asked` too.
-- Refused, the user's to do: `quit` (also `--kill`), `load`, `newgame`, `restart`; and `modhub validate` /
-  `publish` (main menu only, and not the shared game's business). Exit 4, `"refused": "coop"` (the rules are the
-  ones coop had), nothing sent; the message says why. `launch` stops at "already running" (exit 2), as on any
-  running game. A client that launched with `--coop` cannot quit that game either until it takes it back:
+- Refused, the user's to do: `quit` (also `--kill`) but for the two below, `load`, `newgame`, `restart`; and
+  `modhub validate` / `publish` (main menu only, and not the shared game's business). Exit 4, `"refused": "coop"`
+  (the rules are the ones coop had), nothing sent; the message says why. `launch` stops at "already running"
+  (exit 2), as on any running game.
+- `quit` goes on a shared game in two cases (D-20261130-17; `restart`'s quit never, it would start a game of its
+  own). The answer has `"sharedQuit"`, and the change count is not counted for it.
+  - `"launcher"`: the client that launched the game (`--owner` equal to the record's `launchedBy`, or its `owner`
+    in an older record; the record's pid the running game, not a launch still under way), also after `launch
+    --coop` and with a `humanOwners` name (any client can name itself so: the name is the launcher's mark, nothing
+    more). Only quit: `load`, `newgame`, saves over the person's save stay refused.
+  - `"mainMenu"`: any client, with or without `--owner`, when the game is surely in the main menu with no save
+    loaded: the log says so (`Main menu is ready`, no `Loading game from file` / `Start new game` since the start,
+    or since the menu took back a load the game refused), the newest hello is this run's menu probe, and the game
+    process is seen. Anything else (a save or a new game loaded, back in the menu after a save, still starting, no
+    log, no menu hello, no process) refuses it. tf3ctl sends `_menuOnly` with it, and the probe refuses the quit
+    again when it is not the menu probe or a game is running (`"quit refused: it was sent for a game in the main
+    menu with no save loaded, and a game is running"`).
+  - `--kill` on a shared game kills only when nothing of a person's can be lost: in the main menu with no save, or
+    the launcher's game with a test save loaded. Otherwise a quit the game did not finish leaves the game running
+    (an error, nothing killed).
+- A client that launched with `--coop` takes the game back with
   `coop end` from that client (the record's `launchedBy`, not one of `humanOwners`) makes the record's owner that
   client again (`launchedBy` kept, `"reoccupied": "<owner>"` in the answer): from then on it is that client's game
-  with all its rights (quit, load, saves under any name not in `userSaves`), not only quit. The hand-back is
-  `coop end`, then `quit`. `coop end` from any other client takes nothing back.
+  with all its rights (quit, load, saves under any name not in `userSaves`), not only quit. Its plain `quit` goes
+  without it too (above). `coop end` from any other client takes nothing back.
 - The loaded save is read from the game's log (the last `Loading game from file` / `Start new game` since the
   start).
 - On a person's save, each game-changing command the mod took (not `camera`, `window`, `speed`, `calendar-speed`,
@@ -2228,8 +2256,9 @@ on a game launched with that name: any client can name itself so, so it gets the
   changed, that saving keeps the changes, that the autosave has the changed game, and that to go back the user
   loads a named save without saving. `coop end` gives the same line, then puts the count back to 0 (the game has
   one count, so other clients' changes go to 0 too).
-- `coop start` and `launch --coop` are kept for old scripts: exit 0, the note "no longer needed (D-20261130-13)"
-  on stderr and in `coopNote` / `coopNoteJa`. `--reason` and `--minutes` are taken and do nothing. `coop start`
+- `coop start` and `launch --coop` are kept for old scripts: exit 0 and a note on stderr and in `coopNote` /
+  `coopNoteJa`: "no longer needed (D-20261130-13)" for `coop start`; for `launch --coop` that the game started
+  shared and that its launcher (`launchedBy`) may also quit it (D-20261130-17). `--reason` and `--minutes` are taken and do nothing. `coop start`
   changes nothing; `launch --coop` starts the game as above. `coop end` exits 0 with its own note there, that the
   change count is back to 0 (other clients' changes too) and that a game no role occupies is always shared; from
   the client that ran `launch --coop` it also takes that game back (above). An old coop mark in the record
