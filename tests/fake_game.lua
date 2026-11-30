@@ -730,7 +730,27 @@ function M.new(dir, opts)
 		return dir .. "/" .. d .. "/" .. name .. ".lua"
 	end
 
-	_G.debugPrint = function(s) g.logs[#g.logs + 1] = s end
+	-- opts.logFile: the game's stdout.txt, for tf3ctl's checks of the log in the end-to-end tests: the mod's lines
+	-- and the engine's (g.engineLog), as the game writes them
+	local function logLine(s, level)
+		if not opts.logFile then return end
+		local f = io.open(opts.logFile, "a")
+		if not f then return end
+		f:write(string.format("[%s - %-8s - Main Thread      - Main           ]  %s\n", os.date("!%Y-%m-%d %H:%M:%SZ"),
+			level or "MESSAGE", s))
+		f:close()
+	end
+	_G.debugPrint = function(s) g.logs[#g.logs + 1] = s; logLine(s) end
+	-- lines only the engine writes (not the mod): kept apart from g.logs, which the tests read as the mod's
+	g.engineLogs = {}
+	function g.engineLog(s, level)
+		g.engineLogs[#g.engineLogs + 1] = s
+		if opts.logFile then
+			local f = io.open(opts.logFile, "a")
+			if f then f:write(s, "\n"); f:close() end
+		end
+	end
+	g.logLine = logLine
 	_G.app = {
 		saveUserdata = function(d, name, tbl)
 			if dropping[d] then return end
@@ -797,6 +817,10 @@ function M.new(dir, opts)
 		end,
 		loadGame = function(id, isMapEditor, info)
 			g.loads[#g.loads + 1] = { id = id, info = info }
+			-- loadFails: as the game does with a save whose mods are missing (2026-11-30): the load starts, the
+			-- engine logs "Could not init game" with the reason, and the main menu comes back with the same Lua
+			-- state of the --script copy (the load is over a few frames later: g.pendingFail)
+			if opts.loadFails and g.menu then g.pendingFail = 3; return end
 			if not opts.loadNoop then g.pendingLoad = true end -- loadNoop: returns, but nothing happens
 		end,
 		saveGame = function(name, cb, isMapEditor, skipSetName)
@@ -1799,6 +1823,17 @@ function M.new(dir, opts)
 			g.menu = false
 			if g.onStart then g.onStart(p) end
 			if self then g.boot() else g.script = nil end
+		end
+		if g.pendingFail then
+			g.pendingFail = g.pendingFail - 1
+			if g.pendingFail <= 0 then
+				g.pendingFail = nil
+				local stamp = os.date("!%Y-%m-%d %H:%M:%SZ")
+				g.engineLog("[" .. stamp .. " - ERROR    - Main Thread      - Main           ]+ Could not init game")
+				g.engineLog("    | DetailMessage: errorMsg='" .. (opts.loadError or "Not all required mods are installed.") .. "'")
+				g.engineLog("    + Location: MenuUI.cpp(2081): AbortInit")
+				g.logLine("Main menu is ready")
+			end
 		end
 		if g.pendingLoad then
 			g.pendingLoad = nil
@@ -4311,7 +4346,10 @@ if arg and arg[0] and arg[0]:match("fake_game%.lua$") and arg[1] then
 			{ folder = "example_mod_1", title = "Example" },
 		} }
 	end
-	local g = M.new(dir, { saves = saves, maxSpeed = 40, menu = arg[3] == "menu", modhub = modhub,
+	-- menu-loadfails (3rd argument): in the main menu, a load the game refuses (loadFails); FAKE_GAME_LOG: the
+	-- stdout.txt the fake writes to (opts.logFile)
+	local g = M.new(dir, { saves = saves, maxSpeed = 40, menu = arg[3] == "menu" or arg[3] == "menu-loadfails",
+		loadFails = arg[3] == "menu-loadfails", logFile = os.getenv("FAKE_GAME_LOG"), modhub = modhub,
 		-- the sample of a mod's own commands (examples/remote_probe_ext_sample), for tf3ctl mod
 		installed = { "example_mod", "hummer_remote_probe_ext_sample" },
 		extMods = { hummer_remote_probe_ext_sample = { file = here .. "/examples/remote_probe_ext_sample/content/remote_probe_ext.lua" } },

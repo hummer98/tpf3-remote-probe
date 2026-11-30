@@ -296,14 +296,29 @@ local function watchReplace(id, what)
 end
 
 -- in the main menu (startup.lua) this script may go on running while the game loads, and maybe in it too:
--- its work is done once a game is on its way, and the new game's own copy answers from then on
+-- its work is done once a game is on its way, and the new game's own copy answers from then on. It waits
+-- ("replaced") instead of stopping for good: a load the game refuses ("Could not init game", a mod of the save
+-- missing, 2026-11-30) puts the main menu back with this same Lua state, and nothing else could answer there, not
+-- even a quit. It answers again only for a command the tool marked (_menuBack: the game's log shows the main menu
+-- back after this line); stepMenuGone still stops it for good once a game runs.
 local function afterReplace(id, what)
 	if G.menu then
-		G.phase = "off"
+		G.phase = "replaced"
 		say(what .. " called from the main menu; the menu copy stops here")
 		return
 	end
 	watchReplace(id, what)
+end
+
+-- "replaced": whether the command waiting in the command file carries the tool's _menuBack, read at the idle poll
+-- interval. The file is left as it is: poll reads it again once the copy answers.
+local function menuBackAsked()
+	local t = appTime()
+	if t < (G.nextPoll or 0) then return false end
+	G.nextPoll = t + G.pollIdle
+	local raw = try(function() return app.loadUserdata(G.dir, G.cmdName) end)
+	local c = core.readCommand(raw, G.lastId)
+	return c ~= nil and c.error == nil and type(c.args) == "table" and c.args._menuBack == true
 end
 
 local function stepReplaceWatch()
@@ -1098,6 +1113,13 @@ end
 
 -- answered first; the game quits on the next frame, once the answer is on disk
 function handlers.quit(c)
+	-- _menuOnly: the tool let this quit go on a shared game because the game is in the main menu with no save
+	-- (D-20261130-17); checked again here, where it is sure: only the main-menu copy answers it, and stepMenuGone
+	-- stopped that copy this frame if a game had come
+	if c.args._menuOnly == true and not G.menu then
+		return fail(c.id, "quit refused: it was sent for a game in the main menu with no save loaded, and a game is "
+			.. "running")
+	end
 	local held = modhub.blocks()
 	if held then return fail(c.id, "quit " .. held) end
 	cancelRun("quit command " .. c.id)
@@ -1935,6 +1957,12 @@ local function step()
 	stepMenuGone()
 	if G.phase == "off" then return end
 	if G.phase == "init" then return init() end
+	if G.phase == "replaced" then
+		if not menuBackAsked() then return end
+		G.phase = "idle"
+		G.nextPoll = 0
+		say("the main menu is back after a load or new game that did not start; the menu copy answers again")
+	end
 	stepQuit()
 	stepLoad()
 	stepStart()
