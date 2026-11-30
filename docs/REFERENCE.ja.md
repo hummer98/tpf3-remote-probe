@@ -1743,7 +1743,7 @@ python3 tools/tf3ctl.py test my_scenario.json --excerpt 500 # 結果に残す答
 - **台本では断るもの** (何も送る前に): 確認を飛ばすフラグ (`--force`、`--user-asked`、`--other-owner-ok`、
   `--ignore-errors`。`--flag=...` の形も)、オプションで始まる命令 (`--owner` は `test` のコマンドラインに付け、全部の
   段に渡ります)、`test`、`log` (ログの段を使う)、`pointer`、`modhub publish` と `modhub publish-clear`、
-  `launch --coop` (共有のゲームを起動し、どのクライアントも変えられ、起動したクライアントは quit できないので、人がユーザーと一緒に始める。`coop start` / `end` は文を出すだけなので通す)、`quit --kill`、`--no-kill` の無い `restart`、
+  `launch --coop` (共有のゲームを起動し、どのクライアントも変えられ、起動したクライアントは quit できないので、人がユーザーと一緒に始める。`coop start` は文を出すだけ、`coop end` は共有のゲームの変更の回数を 0 に戻すだけなので、どちらも通す)、`quit --kill`、`--no-kill` の無い `restart`、
   `window --close-all`、`--count` の無い `--every`。全部の段を先に tf3ctl のパーサーで読むので、命令やオプションの名前の間違いは、最初の段を動かす
   前に台本を壊れた扱いにします。知らないキーも同じです (綴りを間違えた `expect` は、さもないと何も確認しません)。
   空の `steps` も同じです。

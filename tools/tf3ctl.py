@@ -1132,7 +1132,7 @@ COOP_GONE_NOTE = "no longer needed: games not occupied by a role are always shar
 COOP_GONE_NOTE_JA = "もう要りません。担当が占有していないゲームは、いつでも共有です（D-20261130-13）"
 # coop end still does something (it resets the count, and takes a launch --coop game back), so it does not say it is
 # not needed: it says what it did, and that the count is the game's, not the client's
-COOP_END_NOTE = ("end: the change count is back to 0 (the game has one count: other clients' changes too); a game "
+COOP_END_NOTE = ("the change count is back to 0 (the game has one count: other clients' changes too); a game "
                  "no role occupies is always shared (D-20261130-13)")
 COOP_END_NOTE_JA = ("変更の回数を 0 に戻しました（回数はゲームに 1 つで、ほかの担当の分も 0 に戻ります）。担当が占有していない"
                     "ゲームは、いつでも共有です（D-20261130-13）")
@@ -3015,10 +3015,10 @@ def shared_summary(rec, pids):
     return out
 
 
-def coop_gone(out, note=COOP_GONE_NOTE, note_ja=COOP_GONE_NOTE_JA):
+def coop_gone(out, note=COOP_GONE_NOTE, note_ja=COOP_GONE_NOTE_JA, said="coop "):
     """coop start and launch --coop: the note that they are not needed any more (coop end: what it did, note and
-    note_ja), in the answer and on stderr."""
-    print("note: coop " + note, file=sys.stderr)
+    note_ja, said "coop end: "), in the answer and on stderr."""
+    print("note: " + said + note, file=sys.stderr)
     out.update(coopNote=note, coopNoteJa=note_ja)
     return out
 
@@ -3069,7 +3069,7 @@ def coop_end():
                 out["launchedFile"] = write_running_record(record)
     except OSError as e:
         raise ToolError("coop end: could not change the launch record %s: %s" % (launched_path(), e))
-    return coop_gone(out, COOP_END_NOTE, COOP_END_NOTE_JA)
+    return coop_gone(out, COOP_END_NOTE, COOP_END_NOTE_JA, said="coop end: ")
 
 
 def shared_note_change():

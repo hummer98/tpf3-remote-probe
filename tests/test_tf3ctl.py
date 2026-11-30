@@ -7014,7 +7014,7 @@ class SharedTest(unittest.TestCase):
         self.assertIn("test saves only", str(cm.exception))
 
     # 4: the coop commands are harmless, old marks are ignored
-    def test_4_coop_start_end_and_launch_coop_only_say_they_are_not_needed(self):
+    def test_4_coop_start_and_launch_coop_say_not_needed_and_coop_end_says_the_count_is_reset(self):
         for argv in (["coop", "start"], ["coop", "start", "--reason", "x", "--minutes", "99999"]):
             for owner in (["--owner", "alice"], []):
                 code, out, err = self.main(owner + argv)
@@ -7031,6 +7031,7 @@ class SharedTest(unittest.TestCase):
             self.assertIn("note: coop end: the change count is back to 0 (the game has one count: other clients' "
                           "changes too); a game no role occupies is always shared (D-20261130-13)", err)
             self.assertNotIn("no longer needed", err)
+            self.assertTrue(res["coopNote"].startswith("the change count"), "no stderr prefix in the answer")
             self.assertIn("0 に戻しました", res["coopNoteJa"])
             self.assertIn("ほかの担当の分も", res["coopNoteJa"])
             self.assertNotIn("もう要りません", res["coopNoteJa"])

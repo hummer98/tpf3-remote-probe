@@ -4,7 +4,7 @@
   "_ownerCheck": "true: launch / restart --owner NAME record who started the game; a game a role started is occupied, and game-changing commands from other owners go to it only with --other-owner-ok (others: exit 4). Every other running game (none recorded, a person's, launch --coop) is shared by every client with the rules coop had: no quit, load, newgame, restart or modhub, saves only to test saves (D-20261130-13). For several clients (people or scripts) sharing one machine.",
   "ownerCheck": false,
 
-  "_coop": "No effect since D-20261130-13 (kept so old files still read): games no role occupies are always shared. coop start / end and launch --coop only print a note.",
+  "_coop": "No effect since D-20261130-13 (kept so old files still read): games no role occupies are always shared. coop start and launch --coop only print a note; coop end puts the shared game's change count back to 0.",
   "coop": false,
   "_humanOwners": "Owner names that are people, not roles: a game launched with --owner NAME for one of these is not occupied, it is shared as a game a person started from Steam (none by default).",
   "humanOwners": [],

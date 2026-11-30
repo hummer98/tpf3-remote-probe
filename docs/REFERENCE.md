@@ -1928,8 +1928,8 @@ python3 tools/tf3ctl.py test my_scenario.json --excerpt 500 # characters of each
   `--other-owner-ok`, `--ignore-errors`, also as `--flag=...`); a first word that is an option (`--owner` goes on
   the `test` command line, and is given to every step); `test`; `log` (use a log step); `pointer`; `modhub publish`
   and `modhub publish-clear`; `launch --coop` (it starts a shared game, which every client may change and its
-  launcher cannot quit: a person starts it beside the user; `coop start` / `end` only print a note and are
-  allowed); `quit --kill`; `restart` without `--no-kill`; `window --close-all`; `--every`
+  launcher cannot quit: a person starts it beside the user; `coop start` only prints a note, `coop end`
+  puts the shared game's change count back to 0; both are allowed); `quit --kill`; `restart` without `--no-kill`; `window --close-all`; `--every`
   without `--count`. Every step is parsed by tf3ctl's parser first, so a wrong
   name or option breaks the scenario before its first step runs. Unknown keys break it too (a misspelt `expect`
   would otherwise check nothing), and so does an empty `steps`.
