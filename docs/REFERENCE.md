@@ -2206,7 +2206,7 @@ client, with or without `--owner`, with no start and no time limit: a game a per
 launched with `--coop`, or one launched with an `--owner` listed in `humanOwners` (a person's name: launch with it
 before handing the game over). An `--owner` listed in `humanOwners` has no more rights than any other client, even
 on a game launched with that name: any client can name itself so, so it gets the shared rules below (no `load`
-or saving over the person's save; only the launcher's `quit`, below). A game a client launched with its own `--owner` stays that client's
+or saving over the person's save; only the launcher's `quit` while a test save is loaded, below). A game a client launched with its own `--owner` stays that client's
 (above), and so does a launch of it still under way.
 
 - Every client may send every command but the few below: reading commands, `camera`, `window` (`--close-all`
@@ -2231,8 +2231,8 @@ or saving over the person's save; only the launcher's `quit`, below). A game a c
   own). The answer has `"sharedQuit"`, and the change count is not counted for it.
   - `"launcher"`: the client that launched the game (`--owner` equal to the record's `launchedBy`, or its `owner`
     in an older record; the record's pid the running game, not a launch still under way), also after `launch
-    --coop` and with a `humanOwners` name (any client can name itself so: the name is the launcher's mark, nothing
-    more). Only quit: `load`, `newgame`, saves over the person's save stay refused.
+    --coop`. With a `humanOwners` name, only while a test save is loaded: any client can name itself so, and a
+    person's save in that game is the person's to close. Only quit: `load`, `newgame`, saves over the person's save stay refused.
   - `"mainMenu"`: any client, with or without `--owner`, when the game is surely in the main menu with no save
     loaded: the log says so (`Main menu is ready`, no `Loading game from file` / `Start new game` since the start,
     or since the menu took back a load the game refused), the newest hello is this run's menu probe, and the game

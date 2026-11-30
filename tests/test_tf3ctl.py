@@ -7187,9 +7187,9 @@ class SharedTest(unittest.TestCase):
     def test_d17_every_launch_records_its_launcher(self):
         self.record("alice")
         self.assertEqual((self.rec()["owner"], self.rec()["launchedBy"]), ("alice", "alice"))
-        use_config(dict(CONFIGURED, humanOwners=["yamamoto"]))
-        self.record("yamamoto")
-        self.assertEqual((self.rec()["owner"], self.rec()["launchedBy"]), ("yamamoto", "yamamoto"),
+        use_config(dict(CONFIGURED, humanOwners=["player"]))
+        self.record("player")
+        self.assertEqual((self.rec()["owner"], self.rec()["launchedBy"]), ("player", "player"),
                          "a person's name is kept as well")
 
     def test_d17_the_launcher_quits_its_shared_game_and_nobody_else(self):
@@ -7214,17 +7214,21 @@ class SharedTest(unittest.TestCase):
         self.quit_refused()
 
     def test_d17_launch_under_a_persons_name_keeps_it_as_the_launcher(self):
-        use_config(dict(CONFIGURED, humanOwners=["yamamoto"]))
-        self.loaded("aom-eu-1900")
-        self.record("yamamoto")
-        tf3ctl.OWNER = "yamamoto"
+        use_config(dict(CONFIGURED, humanOwners=["player"]))
+        self.loaded("probe-flat-base")
+        self.record("player")
+        tf3ctl.OWNER = "player"
         self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher")
         self.quit_refused("load")
         tf3ctl.OWNER = "alice"
         self.quit_refused()
+        # a person's name is any client's to give: with the person's own save loaded, its quit is refused too
+        self.loaded("aom-eu-1900")
+        tf3ctl.OWNER = "player"
+        self.quit_refused()
         # a record of an older tf3ctl (no launchedBy): its owner stands for the launcher
-        self.raw_record({"v": 1, "owner": "yamamoto", "pid": 4242, "started_at": 1, "cmd": "launch"})
-        tf3ctl.OWNER = "yamamoto"
+        self.loaded("probe-flat-base")
+        self.raw_record({"v": 1, "owner": "player", "pid": 4242, "started_at": 1, "cmd": "launch"})
         self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher")
 
     def test_d17_any_client_quits_a_game_in_the_main_menu_with_no_save(self):
@@ -7267,6 +7271,11 @@ class SharedTest(unittest.TestCase):
                 self.assertFalse(tf3ctl.menu_no_save(), why)
             self.menu_log()
             self.assertTrue(tf3ctl.menu_no_save())
+            real_state = tf3ctl.game_state
+            with unittest.mock.patch.object(tf3ctl, "game_state",
+                                            lambda folder=None: dict(real_state(folder), gameState="crashed")):
+                self.assertFalse(tf3ctl.menu_no_save(), "a crashed game is not surely in the menu")
+                self.quit_refused()
             self.menu_hello(menu=False)  # the newest hello is a game's
             self.quit_refused()
             os.remove(os.path.join(self.x, tf3ctl.PREFIX + "hello_1_1.lua"))  # no hello at all
@@ -7376,14 +7385,17 @@ class SharedTest(unittest.TestCase):
             # after the launch, the same name is a shared-game client like any other, but for its launcher's
             # quit (D-20261130-17)
             self.refused("load", {"save": "aom-eu-1900"})
+            self.refused("quit")  # the person's save is loaded: the name is any client's to give
+            self.loaded("probe-flat-base")
             self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher", argv)
             tf3ctl.OWNER = "other"
             self.refused("quit")
 
     def test_a_human_owner_name_cannot_quit_load_or_save_over_the_persons_game(self):
         """--owner of a humanOwners name on a record of that name: load, newgame and a save over the loaded save are
-        refused as for any shared-game client (before: "own" rights, so any client naming itself so could). Its
-        quit goes since D-20261130-17 (the launcher's quit, the name kept as launchedBy); another client's not."""
+        refused as for any shared-game client (before: "own" rights, so any client naming itself so could), and so
+        is its quit while the person's save is loaded; with a test save loaded its quit goes since D-20261130-17
+        (the launcher's quit, the name kept as launchedBy); another client's not."""
         use_config(dict(CONFIGURED, humanOwners=["player"]))
         self.record("player")
         self.loaded("aom-eu-1900")
@@ -7391,6 +7403,8 @@ class SharedTest(unittest.TestCase):
         for cmd, args in (("load", {"save": "aom-eu-1900"}), ("newgame", {}),
                           ("save", {"name": "aom-eu-1900"}), ("save", {})):
             self.refused(cmd, args)
+        self.refused("quit")
+        self.loaded("probe-flat-base")
         self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher")
         tf3ctl.OWNER = "other"
         self.refused("quit")

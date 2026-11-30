@@ -233,19 +233,20 @@ userSaves or over the loaded save), and with a person's save loaded only with --
 restart are the user's, and modhub validate / publish are not sent: exit 4, "refused": "coop" (launch while
 the game runs stops at "already running", exit 2). Two quits go to a shared game (D-20261130-17; quit only, never
 restart, load or newgame): the client that launched it (launched.json's "launchedBy", written by every launch with
-an owner, a person's name too), and any client while the game is in the main menu with no save loaded (the log's
-state is main_menu with no load or new game since the start, and the newest hello is the menu copy's of this run;
-the mod checks again: _menuOnly). Their answer says which ("sharedQuit": launcher / mainMenu); quit --kill on a
-shared game kills only a game still in the main menu with no save loaded, or the launcher's with a test save
-loaded. eval --write on a person's save needs --user-asked too (its code runs with every global, so it could reach
-the real save). gameScript=2 is still for test saves only. The rest goes, without --user-asked: speed, run, pause,
-calendar-speed, window --close-all, the debug commands, and the test-save-only ones (road --ignore-errors, lights
---off, stop --remove, running-costs writes) on the person's save too (the mod is told the game is shared: _coop,
-the --owner or "shared"; tf3ctl names it, a _coop written by hand is dropped). A game-changing command on a person's
-save counts in the record ("sharedChanges"); status says so (saving keeps the changes; the autosave has them; to go
-back, load the named save without saving), and coop end says the same and puts the count back to 0 (the game's one
-count). coop start is kept for old scripts and prints the "no longer needed" note; launch --coop prints that the
-game started shared and that its launcher may quit it; coop end prints that the count is back to 0. An old "coop" mark in the record is ignored.
+an owner; under a person's name only while a test save is loaded), and any client while the game is in the main
+menu with no save loaded (the log's state is main_menu with no load or new game since the start, and the newest
+hello is the menu copy's of this run; the mod checks again: _menuOnly). Their answer says which ("sharedQuit":
+launcher / mainMenu); quit --kill on a shared game kills only a game still in the main menu with no save loaded,
+or the launcher's with a test save loaded. eval --write on a person's save needs --user-asked too (its code runs
+with every global, so it could reach the real save). gameScript=2 is still for test saves only. The rest goes,
+without --user-asked: speed, run, pause, calendar-speed, window --close-all, the debug commands, and the
+test-save-only ones (road --ignore-errors, lights --off, stop --remove, running-costs writes) on the person's save
+too (the mod is told the game is shared: _coop, the --owner or "shared"; tf3ctl names it, a _coop written by hand
+is dropped). A game-changing command on a person's save counts in the record ("sharedChanges"); status says so
+(saving keeps the changes; the autosave has them; to go back, load the named save without saving), and coop end says
+the same and puts the count back to 0 (the game's one count). coop start is kept for old scripts and prints the "no
+longer needed" note; launch --coop prints that the game started shared and that its launcher may quit it; coop end
+prints that the count is back to 0. An old "coop" mark in the record is ignored.
 
 Several tool processes may run at once (e.g. a long run plus status calls): a lock makes them write the single
 command file one after another, each waiting until the mod has picked its command up.
@@ -1640,13 +1641,16 @@ def menu_came_back(folder):
 
 def shared_quit_by():
     """How a quit may go to the running shared game (D-20261130-17): "launcher" when this --owner launched it (the
-    record's launchedBy, also for --owner of a person's name), "mainMenu" when it is in the main menu with no save
-    loaded (menu_no_save), else None: a game a person started and loaded a save in keeps its fence. Never raises."""
+    record's launchedBy), "mainMenu" when it is in the main menu with no save loaded (menu_no_save), else None: a
+    game a person started and loaded a save in keeps its fence. A launcher of a person's name (humanOwners) counts
+    only while a test save is loaded: any client can name itself so, and that game is the person's to close.
+    Never raises."""
     try:
         pids = game_pids()
         rec, _ = running_launch_record(pids)
         if OWNER and rec is not None and rec.get("pid") in pids and not rec.get("launching") \
-                and launcher_of(rec) == OWNER:
+                and launcher_of(rec) == OWNER \
+                and (OWNER not in human_owners() or is_test_save(loaded_save())):
             return "launcher"
         if menu_no_save():
             return "mainMenu"
@@ -2623,7 +2627,7 @@ def write_launched(pid, owner=None, cmd="launch", now=None, purpose=None):
         return dict(gone or {}, written=False, why="no --owner" if not owner else "no game process found")
     path = launched_path()
     # launchedBy: who started it, kept when launch --coop (or coop start) drops the owner; the launcher may quit a
-    # shared game (D-20261130-17), and aom-env's guard reads it too
+    # shared game (D-20261130-17), and a guard outside may read it
     record = {"v": 1, "owner": owner, "pid": int(pid), "started_at": int(time.time() if now is None else now),
               "cmd": cmd, "purpose": (PURPOSE if purpose is None else purpose) or "", "launchedBy": owner}
     try:

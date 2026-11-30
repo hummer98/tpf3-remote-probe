@@ -6,7 +6,7 @@
 
   "_coop": "No effect since D-20261130-13 (kept so old files still read): games no role occupies are always shared. coop start and launch --coop only print a note; coop end puts the shared game's change count back to 0.",
   "coop": false,
-  "_humanOwners": "Owner names that are people, not roles: a game launched with --owner NAME for one of these is not occupied, it is shared as a game a person started from Steam (none by default); the name is kept as launchedBy, and a client of that name may quit that game (D-20261130-17).",
+  "_humanOwners": "Owner names that are people, not roles: a game launched with --owner NAME for one of these is not occupied, it is shared as a game a person started from Steam (none by default); the name is kept as launchedBy, and a client of that name may quit that game while a test save is loaded (D-20261130-17).",
   "humanOwners": [],
 
   "_testSavePrefixes": "Saves whose names start with one of these are test saves: road --ignore-errors, lights --off, running-costs writes and eval --write go only to a game loaded from one (or to a shared game) (and the probe's game script only with one).",
