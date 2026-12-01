@@ -827,7 +827,7 @@ python3 tools/tf3ctl.py strips --edge 9010           # read only: the parallel s
 - A node without a set-up (a road a script built without them, as this command did before 2026-11-23) is never
   joined: the next nearest node within `--snap` is (`passedOver` names the ones left out), and with none the
   command is refused before anything is sent. The game died right after a piece was joined to such a node that
-  had two pieces (2026-11-23: `Engine.h:322 GetComponentDataIndex`, BaseNodeConfig). When whether a node has one
+  had two pieces (twice, 2026-11-22 23:46 and 11-23 01:03 JST, both `Engine.h:322 GetComponentDataIndex`, BaseNodeConfig). At a node with a set-up the third piece made a T junction and the game went on. When whether a node has one
   cannot be read, the command is refused too (dry run included).
 - `--type` is a street template's resName, or a base road's file name (`town_new_small`, `country_old_medium`)
   looked for under the base's town, country and highway roads; a track type, or one not to be had in the game's
@@ -884,7 +884,7 @@ python3 tools/tf3ctl.py strips --edge 9010           # read only: the parallel s
   its warning); the answer says so (`removeFieldsNote`). With `--remove-fields` the dry run's `caution` says a
   warning of anything but fields may still be a collision in the build.
 - `--remove-buildings`: the Context's `gatherBuildings` on (town buildings in the way go, as with the player's
-  tools). Meant for test saves (the save is not checked); not checked in a game yet. A dry run's engine check judged in the engine's own context
+  tools). Meant for test saves (the save is not checked). A road through town houses was refused `衝突` in the dry run and the build alike (2026-11-26; a build that took buildings away has not been seen yet). A dry run's engine check judged in the engine's own context
   (`engineContext`) did not use it: `removeBuildingsNote` says town buildings among its `hits` may still go. A refusal for a collision (a build, or a dry run's engine
   check) names what is in the way in `hits`, as `build` does.
 - `--ignore-errors` (**for test saves only: skips the engine's checks**): the build is sent with

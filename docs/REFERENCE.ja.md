@@ -765,7 +765,7 @@ python3 tools/tf3ctl.py strips --edge 9010           # 読むだけ: 線路が�
   設定の記録が作れないときも何も送らずに断りますが、これは build のときにしか分かりません。
 - 設定の無い node (設定を付けずにスクリプトが建てた道路。2026-11-23 より前のこの命令の道路も) にはつなぎません。`--snap`
   の中で次に近い node を使い (`passedOver` に外した node)、無ければ何も送らずに断ります。2本つながったその node へ道路を
-  つないだ直後にゲームが落ちました (2026-11-23: `Engine.h:322 GetComponentDataIndex`、BaseNodeConfig)。設定があるかどうか
+  つないだ直後にゲームが落ちました (2026-11-22 23:46 と 11-23 01:03 JST の 2 回、どちらも `Engine.h:322 GetComponentDataIndex`、BaseNodeConfig)。設定のある node なら、3本目の道路は T 字路になり、落ちませんでした。設定があるかどうか
   読めないときも、dry-run を含めて断ります。
 - `--type` は street template の resName か、バニラの道路のファイル名 (`town_new_small`、`country_old_medium`。バニラの
   town・country・highway の下で探す)。線路の種類と、ゲームの年に作れないものは断ります。指定が無ければ、その年の
@@ -817,7 +817,7 @@ python3 tools/tf3ctl.py strips --edge 9010           # 読むだけ: 線路が�
   `removeFieldsNote` で書きます。`--remove-fields` を付けた dry-run の `caution` は、畑以外の警告なら本番で衝突しうる、と
   言います。
 - `--remove-buildings`: Context の `gatherBuildings` を有効にします (邪魔な町の建物を取り除く。プレイヤーのツールと同じ)。
-  試験用のセーブ向け (セーブは確認しません)。ゲーム内では未確認。dry-run の engine-check がエンジン自身の context で判定したとき
+  試験用のセーブ向け (セーブは確認しません)。町の家を通る道路は、dry-run も本番も `衝突` で断られました (2026-11-26。建物が取り除かれて建つ場面は、まだ見ていません)。dry-run の engine-check がエンジン自身の context で判定したとき
   (`engineContext`) はこれが効いていないので、`removeBuildingsNote` で「hits の町の建物は本番では取り除かれうる」と言います。衝突で断られたとき (建てるとき、dry-run の engine-check) は、`build` と
   同じく `hits` に邪魔な物が入ります。
 - `--ignore-errors` (**試験用のセーブだけ。エンジンの検査を外します**): `makeWorldBuildProposalCmd` の `ignoreErrors` を
