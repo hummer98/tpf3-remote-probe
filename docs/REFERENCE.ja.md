@@ -1249,7 +1249,8 @@ python3 tools/tf3ctl.py finance [--since GAMETIME] [--vehicles 601,602] [--colum
 - `finance` は、本体の財務の窓と同じ読み方で財務の表を読みます (`computeFinanceTable`、`--columns` 列、年は
   `header`)。輸送手段ごとの行 (`type`・`maintenance`・`construction`・`values`) と、列ごとの合計 `vehicleRunning`
   (`MAINTENANCE` / `VEHICLE` の行: 車両の運行費) と `vehicleMaintenance` (`MAINTENANCE` / `VEHICLE_MAINTENANCE`)。
-  `sameAs` は、行が前の輸送手段のものと同じもの (ゲームでは TRAM が ROAD の行を返した)。行が全部 0 のものには付けません。`fleet` は会社の全車両の
+  `sameAs` は、行が前の輸送手段のものと同じもの (ゲームでは TRAM が ROAD の行を返した)。行が全部 0 のものには付けません。
+  `fleet` は会社の全車両の
   `[since, gameTime]` の `calculateBalance` (運行と収入の記帳。`running` は `Maintenance.VEHICLE` だけ、`maintenance`
   は `VEHICLE_MAINTENANCE`、`all`)。`--vehicles` で車両ごとにも出します。`--since` が無ければ 1 年の 12 分の 1 前
   から。額はエンジンの記帳のまま (費用は負)。ゲームではまだ確認していません。

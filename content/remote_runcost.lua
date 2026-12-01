@@ -240,8 +240,9 @@ function M.new(ctx)
 	-- the finance table as the base's finance window reads it (finances_table.tl computeFinanceTable; the rows of
 	-- a carrier walked first, unfolded after, as AoM's ledger reads it). Per carrier its rows { type, maintenance,
 	-- construction, values (one per column, as the header) }; sameAs: a carrier whose rows are an earlier one's to
-	-- the unit (TRAM gave ROAD's rows in a game, 2026-11-16), never for rows that are all 0. vehicleRunning / vehicleMaintenance: the
-	-- MAINTENANCE / VEHICLE and MAINTENANCE / VEHICLE_MAINTENANCE rows per column
+	-- the unit (TRAM gave ROAD's rows in a game, 2026-11-16), never for rows that are all 0.
+	-- vehicleRunning / vehicleMaintenance: the MAINTENANCE / VEHICLE and MAINTENANCE / VEHICLE_MAINTENANCE rows per
+	-- column
 	local function financeTable(columns)
 		local J = try(function() return api.type.JournalEntry end)
 		if not J then return nil, "api.type.JournalEntry is missing" end

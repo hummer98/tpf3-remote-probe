@@ -1377,7 +1377,8 @@ way is paid, the shop shows it and the sale price follows it: measured 2026-11-1
   the years in `header`): per carrier its rows (`type`, `maintenance`, `construction`, `values`), and
   `vehicleRunning` (the `MAINTENANCE` / `VEHICLE` rows: the vehicles' running costs) and `vehicleMaintenance`
   (`MAINTENANCE` / `VEHICLE_MAINTENANCE`) summed per column. `sameAs` marks a carrier whose rows are an earlier
-  carrier's (TRAM gave ROAD's rows in a game); rows that are all 0 never get it. `fleet` is `calculateBalance` of all the company's vehicles over
+  carrier's (TRAM gave ROAD's rows in a game); rows that are all 0 never get it. `fleet` is `calculateBalance` of
+  all the company's vehicles over
   `[since, gameTime]` (maintenance and income entries; `running`: `Maintenance.VEHICLE` only; `maintenance`:
   `VEHICLE_MAINTENANCE`; `all`); `--vehicles` gives the same per vehicle. Without `--since`, a twelfth of a year
   back. Amounts are as the engine books them (costs negative). Not checked in a game yet.

@@ -437,10 +437,12 @@ class FileHandlingTest(unittest.TestCase):
 
     def test_read_only_forms_leave_no_activity_and_get_no_warning(self):
         # a camera read (or a dry run) recorded "who used the game": for 10 minutes the other clients got a warning,
-        # and their quit --kill refused to kill without --force
+        # and their quit --kill refused to kill without --force (the test-save checks are not what this is about:
+        # they read the game's log, which differs from machine to machine)
         def send(cmd, args):
             err = io.StringIO()
             with unittest.mock.patch.object(tf3ctl, "game_pids", lambda: []), \
+                    unittest.mock.patch.object(tf3ctl, "test_save_checks", lambda c, a: None), \
                     unittest.mock.patch.object(tf3ctl, "write_command", lambda *a, **k: "s"), \
                     unittest.mock.patch.object(tf3ctl, "cleanup", lambda f: None), \
                     unittest.mock.patch.object(tf3ctl, "wait_pickup", lambda *a: None), \
@@ -472,6 +474,11 @@ class FileHandlingTest(unittest.TestCase):
             tf3ctl.OWNER = "me"
             send("speed", {"speed": 1})
             self.assertEqual(tf3ctl.read_activity(self.dir)["cmd"], "speed", "other game-changing commands as before")
+            for cmd, args in (("road", {"dryRun": True, "engineCheck": True}), ("lightsOff", {"dryRun": True})):
+                os.remove(tf3ctl.activity_path(self.dir))
+                send(cmd, args)
+                self.assertEqual(tf3ctl.read_activity(self.dir)["cmd"], cmd, "%r: a dry run that asks the engine, "
+                                 "recorded as before" % args)
         finally:
             tf3ctl.OWNER = old
 
