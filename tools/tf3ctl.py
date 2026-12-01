@@ -209,7 +209,8 @@ lights --off, stop --remove, running-costs writes and eval --write check that a 
 the game is shared, see below: then any save); the others go to any save.
 
 --owner (or TF3CTL_OWNER) names the client sending commands (a person or a script). It is shown (status:
-run.owner, lastAction) and used for a warning when another owner changed the game in the last 10 minutes. With
+run.owner, lastAction) and used for a warning when another owner changed the game in the last 10 minutes (the
+read-only forms the owner check lets go, camera without arguments and --dry-run / --list, are not recorded). With
 "ownerCheck": true, launch / restart with an owner leave $XDG_RUNTIME_DIR/tf3ctl/launched.json (/tmp/tf3ctl-<uid>/ without it): that
 owner and the game's pid; it goes when tf3ctl sees the game stopped. While the game runs, a command that changes the
 game (save, quit, load, speed, build, ...; also restart's quit and quit --kill) on a game another --owner
@@ -1784,6 +1785,10 @@ def check_game_owner(cmd, args=None, pids=None):
 
 def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=None):
     running = game_pids()
+    # the same rule as the owner check: a read-only form (camera without arguments, a --dry-run / --list) leaves no
+    # "who used the game" record and no warning, so it never holds back another client's quit (computed on the
+    # caller's arguments: the ones added below are only for the mod)
+    changes = changes_game(cmd, args)
     other = check_game_owner(cmd, args, pids=running)  # before anything is written to the exchange folder
     # the processes that check saw: a command waiting for its pickup moves only to their probes (follow_stamp)
     game = {p: process_start(p) for p in running}
@@ -1827,7 +1832,7 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
         forced_save_check(cmd, args)  # (after road --ignore-errors, or a probe-force-* save loaded: probe-force-*)
         note_forced(cmd, args)  # (a forced build: the mark goes into the launch record before it is sent)
         cleanup(folder)
-        if cmd in CHANGES_GAME:
+        if changes:
             try:
                 warn_other_owner(folder, OWNER, cmd)
             except (OSError, ValueError, TypeError):
@@ -1837,7 +1842,7 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
         # one command file: the next tool may only overwrite it once the mod has read this command
         try:
             wait_pickup(folder, cid, stamp, game)
-            if cmd in CHANGES_GAME:
+            if changes:
                 note_activity(folder, OWNER, cmd)  # only commands the mod really took
             if other and other.get("count"):
                 shared_note_change()  # a person's game changed: status and coop end say so

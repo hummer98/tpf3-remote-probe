@@ -2116,7 +2116,8 @@ command file one after another. When more than one person or script shares a gam
 `--owner NAME` (or `TF3CTL_OWNER`). It is shown in `status` (`run.owner`, `lastAction`), and a client gets a
 warning on stderr before any command that changes the game (`load`, `run`, `speed`, `save`, `buy`, `line`, ...)
 when another owner changed the game in the last 10 minutes. `quit --kill` will not SIGKILL a game another owner
-used in the last 10 minutes unless `--force` is given.
+used in the last 10 minutes unless `--force` is given. The forms that only read (`camera` without arguments, a
+`--dry-run` / `--list`, as for the owner check below) neither leave that record nor get the warning.
 
 ### Only the owner who started the game changes it
 

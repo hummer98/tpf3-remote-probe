@@ -1920,6 +1920,7 @@ python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # すべて
 複数の人やスクリプトが 1 つのゲームを共有するときは、それぞれ `--owner NAME` (または `TF3CTL_OWNER`) で名前を付けます。
 名前は `status` (`run.owner`、`lastAction`) に出ます。別の送り主が 10 分以内にゲームを変えていたら、ゲームを変える
 コマンド (`load`・`run`・`speed`・`save`・`buy`・`line` など) の前に stderr へ警告が出ます。`quit --kill` は、別の送り主が 10 分以内に使ったゲームを、`--force` が無ければ SIGKILL しません。
+読むだけの形 (引数なしの `camera`、`--dry-run` / `--list`。下の owner の検査と同じ) は、その記録を残さず、警告も出ません。
 
 ### ゲームを変えるのは起動した owner だけ
 

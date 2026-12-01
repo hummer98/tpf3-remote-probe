@@ -435,6 +435,46 @@ class FileHandlingTest(unittest.TestCase):
             json.dump(rec, f)
         self.assertIsNone(tf3ctl.warn_other_owner(self.dir, "bob", "load"), "older than 10 min")
 
+    def test_read_only_forms_leave_no_activity_and_get_no_warning(self):
+        # a camera read (or a dry run) recorded "who used the game": for 10 minutes the other clients got a warning,
+        # and their quit --kill refused to kill without --force
+        def send(cmd, args):
+            err = io.StringIO()
+            with unittest.mock.patch.object(tf3ctl, "game_pids", lambda: []), \
+                    unittest.mock.patch.object(tf3ctl, "write_command", lambda *a, **k: "s"), \
+                    unittest.mock.patch.object(tf3ctl, "cleanup", lambda f: None), \
+                    unittest.mock.patch.object(tf3ctl, "wait_pickup", lambda *a: None), \
+                    unittest.mock.patch.object(tf3ctl, "wait_answer", lambda *a: {"ok": True}), \
+                    contextlib.redirect_stderr(err):
+                tf3ctl.send(cmd, args, folder=self.dir)
+            return err.getvalue()
+        old = tf3ctl.OWNER
+        try:
+            tf3ctl.OWNER = "me"
+            for cmd, args in (("camera", {}), ("camera", None), ("road", {"dryRun": True}),
+                              ("line", {"list": True})):
+                send(cmd, args)
+                self.assertIsNone(tf3ctl.read_activity(self.dir), "%s %r only reads: not recorded" % (cmd, args))
+            tf3ctl.note_activity(self.dir, "alice", "speed")
+            self.assertEqual(send("camera", {}), "", "a camera read: no warning about alice")
+            self.assertEqual(tf3ctl.read_activity(self.dir)["owner"], "alice", "alice's record stays")
+            tf3ctl.OWNER = "bob"
+            with unittest.mock.patch.object(tf3ctl, "exchange_dir", lambda: self.dir):
+                self.assertIsNotNone(tf3ctl.recent_other_owner(), "alice's change still holds back bob's kill")
+            tf3ctl.OWNER = "me"
+            self.assertIn("alice sent 'speed'", send("camera", {"set": [1, 2, 3]}), "a camera move: warned")
+            rec = tf3ctl.read_activity(self.dir)
+            self.assertEqual((rec["owner"], rec["cmd"]), ("me", "camera"), "a camera move is recorded")
+            tf3ctl.OWNER = "bob"
+            with unittest.mock.patch.object(tf3ctl, "exchange_dir", lambda: self.dir):
+                self.assertEqual(tf3ctl.recent_other_owner()["owner"], "me")
+            os.remove(tf3ctl.activity_path(self.dir))
+            tf3ctl.OWNER = "me"
+            send("speed", {"speed": 1})
+            self.assertEqual(tf3ctl.read_activity(self.dir)["cmd"], "speed", "other game-changing commands as before")
+        finally:
+            tf3ctl.OWNER = old
+
     def test_activity_is_advisory_and_only_for_commands_the_mod_took(self):
         write(os.path.join(self.dir, "remote_probe__hello_1_1.lua"), "x")
         old, tf3ctl.PICKUP_TIMEOUT_SEC, tf3ctl.OWNER = tf3ctl.PICKUP_TIMEOUT_SEC, 0.2, "me"
