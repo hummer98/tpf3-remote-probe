@@ -818,15 +818,27 @@ function M.uiRequest(d)
 end
 
 -- the vehicle requests (gui way) the guiUpdate script hands the speed control: { { id, kind, modelId, count,
--- depot, line, vehicle, mu } } (mu: a multiple unit's id in multipleUnitRep, bought instead of modelId), plain numbers only; anything else is left out rather than guessed at
+-- depot, line, vehicle, mu, parts } } (mu: a multiple unit's id in multipleUnitRep, bought instead of modelId;
+-- parts: the model ids of a train put together part by part, in order), plain numbers only; anything else is left
+-- out rather than guessed at (a parts list with one entry that is not a number goes whole: a train missing a part
+-- would be bought as another train)
 M.VEHICLE_KINDS = { buy = true, duplicate = true, replace = true, sell = true }
 function M.vehicleRequests(list)
 	local out = {}
 	if type(list) ~= "table" then return out end
 	for _, r in ipairs(list) do
 		if type(r) == "table" and tonumber(r.id) and M.VEHICLE_KINDS[r.kind] then
+			local parts
+			if type(r.parts) == "table" and #r.parts > 0 then
+				parts = {}
+				for i, id in ipairs(r.parts) do
+					if tonumber(id) == nil then parts = nil break end
+					parts[i] = tonumber(id)
+				end
+			end
 			out[#out + 1] = { id = tonumber(r.id), kind = r.kind, modelId = tonumber(r.modelId), count = tonumber(r.count),
-				depot = tonumber(r.depot), line = tonumber(r.line), vehicle = tonumber(r.vehicle), mu = tonumber(r.mu) }
+				depot = tonumber(r.depot), line = tonumber(r.line), vehicle = tonumber(r.vehicle), mu = tonumber(r.mu),
+				parts = parts }
 		end
 	end
 	return out
@@ -2747,8 +2759,38 @@ function M.matchMu(list, query, notes)
 	return nil, msg
 end
 
--- cmd: buy, duplicate, replace or sell. Returns { via, count, depot, line, vehicle, model, mu } (model: the query
--- as given, matched later against the model list, or the multiple unit list when mu is true) or nil and why.
+M.MAX_PARTS = 100 -- parts in one --parts train at most (a long freight train is some 40; more is a typo)
+
+-- the --parts text ("4240,4396,4396" or a list of ids and names) as a list of queries, or nil and why. Spaces
+-- around an element go; an empty element is refused rather than skipped ("A,,B" is a slip, not a 2-part train).
+function M.partsList(parts)
+	local items = {}
+	if type(parts) == "string" then
+		if parts:match("^%s*$") then return nil, "parts is empty: give the parts in order, A,B,C (ids or parts of file names)" end
+		for piece in (parts .. ","):gmatch("([^,]*),") do items[#items + 1] = piece end
+	elseif type(parts) == "table" then
+		for _, p in ipairs(parts) do items[#items + 1] = p end
+		if #items == 0 then return nil, "parts is empty: give the parts in order, A,B,C (ids or parts of file names)" end
+	else
+		return nil, "parts must be a list (A,B,C)"
+	end
+	if #items > M.MAX_PARTS then return nil, string.format("%d parts; at most %d in one train", #items, M.MAX_PARTS) end
+	local out = {}
+	for i, p in ipairs(items) do
+		if type(p) == "number" then p = string.format("%d", p) end
+		p = type(p) == "string" and p:match("^%s*(.-)%s*$") or nil
+		if p == nil or p == "" then return nil, string.format("part %d of the parts is empty", i) end
+		if M.isMuName(p) then
+			return nil, string.format("part %d (%s) is a multiple unit (.mu.lua): buy it with --model, not inside --parts", i, p)
+		end
+		out[i] = p
+	end
+	return out
+end
+
+-- cmd: buy, duplicate, replace or sell. Returns { via, count, depot, line, vehicle, model, mu, parts } (model: the
+-- query as given, matched later against the model list, or the multiple unit list when mu is true; parts, for buy
+-- instead of model: the queries of a train's parts in order) or nil and why.
 function M.vehicleArgs(cmd, args)
 	args = type(args) == "table" and args or {}
 	local out = { via = args.via == nil and "gui" or args.via }
@@ -2759,10 +2801,20 @@ function M.vehicleArgs(cmd, args)
 			if out[k] == nil then return nil, k .. " must be an entity id (a whole number >= 0)" end
 		end
 	end
-	if cmd == "buy" or cmd == "replace" then
+	if cmd == "buy" and args.parts ~= nil then
+		-- a train put together part by part, as the store's cart does it
+		if args.model ~= nil then return nil, "give the model or the parts, not both" end
+		-- the cmd way sends purchaseTime 0 (wrong prices), and a train of parts by hand has never been sent through it
+		if out.via ~= "gui" then return nil, "a train of parts is bought via gui only" end
+		local parts, why = M.partsList(args.parts)
+		if not parts then return nil, why end
+		out.parts = parts
+	elseif cmd == "buy" or cmd == "replace" then
 		local m = args.model
 		if type(m) == "number" then m = string.format("%d", m) end
-		if type(m) ~= "string" or m == "" then return nil, "give the model (its id, or a part of its file name)" end
+		if type(m) ~= "string" or m == "" then
+			return nil, "give the model (its id, or a part of its file name)" .. (cmd == "buy" and ", or the parts" or "")
+		end
 		out.model = m
 		if M.isMuName(m) then
 			-- only the store's way is built for a multiple unit: the cmd way sends purchaseTime 0 (wrong prices) and

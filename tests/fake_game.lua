@@ -638,6 +638,21 @@ function M.new(dir, opts)
 				end
 				first = first + n
 			end
+			-- parts of different carriers in one train (a bus behind a locomotive): the store never sends one, and
+			-- what the engine does with it is not known; the fake takes the worse. Models without a carrier in their
+			-- meta are left out of this (the older tests give none)
+			local carrier
+			for i, p in ipairs(cmd.config.vehicles) do
+				local m = models[p.part.modelId]
+				local c = m and m.meta and m.meta.transportVehicle and m.meta.transportVehicle.carrier
+				if c ~= nil then
+					carrier = carrier or c
+					if c ~= carrier then
+						g.crashed = "Assertion: part " .. i .. " is of another carrier than the train"
+						error(g.crashed)
+					end
+				end
+			end
 			for _, p in ipairs(cmd.config.vehicles) do
 				if #(p.autoLoadConfig or {}) ~= #p.part.compartment2loadConfig then
 					g.crashed = "Assertion 'autoLoadConfig.size() == compartment2loadConfig.size()' failed"

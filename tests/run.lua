@@ -3217,6 +3217,241 @@ test("buy a single model (regression): one part, group { 1 }, no mu file name, n
 	eq(a.multipleUnit, nil); eq(a.model.id, 101); eq(a.storePriceTotal, 30000)
 end)
 
+-- buy --parts: a train put together part by part (a locomotive and wagons), as the store's cart buys one. Carriers
+-- as api.type.enum.Carrier numbers them in the fake (ROAD 0, RAIL 1, TRAM 2); power from landVehicle's first engine
+local function trainModel(name, price, carrier, power)
+	local meta = { transportVehicle = { compartments = { {}, {} }, carrier = carrier } }
+	if power then meta.landVehicle = { engines = { { power = power, tractiveEffort = 1 } } } end
+	return { name = name, price = price, vehicle = true, meta = meta }
+end
+local PARTS_MODELS = {
+	[101] = trainModel("vehicle/bus/bus_1900.mdl", 30000, 0, 50),
+	[102] = trainModel("vehicle/truck/truck_1900.mdl", 40000, 0, 60),
+	[4240] = trainModel("vehicle/train/steam/class_e_loco.mdl", 400000, 1, 600),
+	[4396] = trainModel("vehicle/waggon/box/box_waggon.mdl", 20000, 1),
+	[4397] = trainModel("vehicle/waggon/box/box_waggon_2.mdl", 22000, 1),
+	[4398] = trainModel("vehicle/waggon/tank/tank_waggon.mdl", 25000, 1),
+	[4500] = trainModel("vehicle/tram/tram_1900.mdl", 60000, 2, 100),
+	[4501] = trainModel("vehicle/tram/tram_1900_trailer.mdl", 30000, 2),
+	[4600] = { name = "vehicle/train/nocarrier/odd_loco.mdl", price = 1000, vehicle = true,
+		meta = { landVehicle = { engines = { { power = 10 } } } } },
+	[790] = { name = "vehicle/train/broken/not_a_vehicle.mdl", price = 1 },
+}
+local function partsGame(opts)
+	opts = opts or {}
+	opts.models = PARTS_MODELS
+	opts.balance = opts.balance or 100000000
+	opts.depots = opts.depots or { [302] = { name = "Train depot", modes = { "TRAIN", "ELECTRIC_TRAIN" } } }
+	return vehicleGame(opts)
+end
+
+test("core: --parts is a list of queries in order, for buy via gui only, never with model; empties refused", function()
+	local a = core.vehicleArgs("buy", { parts = "4240, box_waggon ,4396", depot = 302 })
+	eq(a.via, "gui"); eq(a.model, nil); eq(a.mu, nil); eq(a.count, 1)
+	eq(#a.parts, 3); eq(a.parts[1], "4240"); eq(a.parts[2], "box_waggon"); eq(a.parts[3], "4396")
+	a = core.vehicleArgs("buy", { parts = { 4240, "4396" }, depot = 302, count = 2, line = 21 })
+	eq(a.parts[1], "4240"); eq(a.parts[2], "4396"); eq(a.count, 2); eq(a.line, 21)
+	eq(#core.vehicleArgs("buy", { parts = "4240", depot = 302 }).parts, 1, "one part is a train of one")
+	for _, case in ipairs({
+		{ { parts = "", depot = 302 }, "parts is empty" },
+		{ { parts = "  ", depot = 302 }, "parts is empty" },
+		{ { parts = {}, depot = 302 }, "parts is empty" },
+		{ { parts = "4240,,4396", depot = 302 }, "part 2 of the parts is empty" },
+		{ { parts = "4240,4396,", depot = 302 }, "part 3 of the parts is empty" },
+		{ { parts = ",4240", depot = 302 }, "part 1 of the parts is empty" },
+		{ { parts = "4240, ,4396", depot = 302 }, "part 2 of the parts is empty" },
+		{ { parts = true, depot = 302 }, "parts must be a list" },
+		{ { parts = "4240,4396", model = "4240", depot = 302 }, "not both" },
+		{ { parts = "4240,4396", depot = 302, via = "cmd" }, "via gui only" },
+		{ { parts = "4240,tgv.mu.lua", depot = 302 }, "buy it with --model" },
+		{ { parts = "4240,4396" }, "give the depot" },
+		{ { parts = "4240,4396", depot = 302, count = 0 }, "count must be" },
+		{ { parts = string.rep("4396,", core.MAX_PARTS) .. "4240", depot = 302 }, "at most " .. core.MAX_PARTS },
+	}) do
+		local b, err = core.vehicleArgs("buy", case[1])
+		eq(b, nil, case[2]); truthy(err and err:find(case[2], 1, true), case[2] .. ": " .. tostring(err))
+	end
+	eq(#core.vehicleArgs("buy", { parts = string.rep("4396,", core.MAX_PARTS - 1) .. "4240", depot = 302 }).parts, core.MAX_PARTS)
+	-- parts belong to buy alone: replace still asks for its one model
+	local r, err = core.vehicleArgs("replace", { parts = "4240", vehicle = 601 })
+	eq(r, nil); truthy(err:find("give the model"), err)
+	local _, err2 = core.vehicleArgs("buy", { depot = 302 })
+	truthy(err2:find("or the parts"), err2)
+	-- the request the speed control reads: the parts' ids as numbers, in order; one that is no number drops the list
+	local req = core.vehicleRequests({ { id = 3, kind = "buy", parts = { 4240, "4396", 4396 }, count = 1, depot = 302 },
+		{ id = 4, kind = "buy", parts = { 4240, "x" }, depot = 302 }, { id = 5, kind = "buy", parts = {}, depot = 302 } })
+	eq(#req[1].parts, 3); eq(req[1].parts[1], 4240); eq(req[1].parts[2], 4396); eq(req[1].modelId, nil)
+	eq(req[2].parts, nil); eq(req[3].parts, nil)
+	eq(core.vehicleRequests({ { id = 6, kind = "buy", modelId = 101 } })[1].parts, nil, "a single model as before")
+end)
+
+test("buy --parts (a locomotive and 3 wagons) via gui: 4 parts in order, a group each, purchaseTime on every part", function()
+	for _, vu in ipairs({ false, true }) do
+		local g = partsGame({ vehicleUtil = vu })
+		send(g, 520, "buy", '{ parts = "4240,4396,4396,4396", depot = 302 }')
+		frames(g, FIRST)
+		local a, n = final(g, 520)
+		eq(n, 1)
+		eq(a.ok, true, tostring(a.error))
+		eq(g.crashed, nil)
+		eq(a.via, "gui"); eq(g.guiChanges, 1)
+		local want = { 4240, 4396, 4396, 4396 }
+		local cmds = buyCmds(g)
+		eq(#cmds, 1)
+		local c = cmds[1].config
+		eq(#c.vehicles, 4)
+		eq(#c.vehicleGroups, 4); eq(#c.muFileNames, 4)
+		for i, p in ipairs(c.vehicles) do
+			eq(p.part.modelId, want[i], "part " .. i)
+			eq(p.part.reversed, false, "all forward")
+			eq(c.vehicleGroups[i], 1); eq(c.muFileNames[i], "")
+			truthy(p.purchaseTime > 0, "part " .. i .. " stamped by the base")
+			eq(#p.autoLoadConfig, #p.part.compartment2loadConfig)
+		end
+		eq(#a.sentParts, 4)
+		for i, p in ipairs(a.sentParts) do
+			eq(p.modelId, want[i]); truthy(p.purchaseTime > 0, "sentParts " .. i); eq(p.reversed, nil)
+		end
+		eq(a.storePriceTotal, 400000 + 3 * 20000); eq(a.spent, 460000)
+		eq(#a.storeParts, 4); eq(a.model, nil, "no single model for a train"); eq(a.multipleUnit, nil)
+		eq(#a.parts, 4)
+		eq(a.parts[1].query, "4240"); eq(a.parts[1].modelId, 4240)
+		eq(a.parts[1].fileName, "vehicle/train/steam/class_e_loco.mdl"); eq(a.parts[1].carrier, "RAIL")
+		eq(a.parts[4].modelId, 4396)
+		eq(#a.vehicles, 1); eq(#a.vehicleIds, 1)
+		local v = a.vehicles[1]
+		eq(#v.parts, 4)
+		for i, p in ipairs(v.parts) do
+			eq(p.modelId, want[i]); eq(p.purchaseTime, a.sentParts[i].purchaseTime, "the engine keeps what was sent")
+		end
+		eq(#v.vehicleGroups, 4); eq(v.vehicleGroups[1], 1); eq(#v.muFileNames, 4); eq(v.muFileNames[1], "")
+	end
+end)
+
+test("buy --parts with --line and --count: each train is the same parts, each goes onto the line", function()
+	local g = partsGame({ callbackFrames = 5 })
+	send(g, 521, "buy", '{ parts = "class_e_loco,box_waggon.mdl,tank_waggon", depot = 302, line = 21, count = 2 }')
+	frames(g, FIRST + 20)
+	local a, n = final(g, 521)
+	eq(n, 1)
+	eq(a.ok, true, tostring(a.error))
+	eq(g.crashed, nil)
+	local cmds = buyCmds(g)
+	eq(#cmds, 2, "one buy per train")
+	for _, cmd in ipairs(cmds) do
+		eq(#cmd.config.vehicles, 3)
+		eq(cmd.config.vehicles[1].part.modelId, 4240); eq(cmd.config.vehicles[2].part.modelId, 4396)
+		eq(cmd.config.vehicles[3].part.modelId, 4398)
+	end
+	eq(a.parts[2].query, "box_waggon.mdl"); eq(a.parts[2].modelId, 4396)
+	eq(a.storePriceTotal, 2 * (400000 + 20000 + 25000)); eq(a.spent, a.storePriceTotal)
+	eq(#a.vehicles, 2); eq(#a.vehicleIds, 2); eq(a.count, 2)
+	eq(#a.setLine, 2)
+	for _, s in ipairs(a.setLine) do eq(s.ok, true); eq(s.line, 21); eq(g.fleet[s.entity].line, 21) end
+end)
+
+test("buy --parts: a tram with its trailer goes; one part alone is bought as --model would buy it", function()
+	local g = partsGame({ depots = { [303] = { name = "Tram depot", modes = { "TRAM" } } } })
+	send(g, 522, "buy", '{ parts = "tram_1900.mdl,tram_1900_trailer", depot = 303 }')
+	frames(g, FIRST)
+	local a = final(g, 522)
+	eq(a.ok, true, tostring(a.error)); eq(g.crashed, nil)
+	eq(#a.sentParts, 2); eq(a.parts[1].carrier, "TRAM")
+	-- a single part: no train rules (a wagon alone is bought as --model buys it), and the answer's model is that part
+	g = partsGame()
+	send(g, 523, "buy", '{ parts = "box_waggon_2", depot = 302 }')
+	frames(g, FIRST)
+	a = final(g, 523)
+	eq(a.ok, true, tostring(a.error)); eq(g.crashed, nil)
+	eq(a.model.id, 4397); eq(#a.parts, 1); eq(#buyCmds(g)[1].config.vehicles, 1)
+end)
+
+test("buy --parts refused before anything is sent: a missing, ambiguous or non-vehicle part; mixed carriers; road; no power", function()
+	local cases = {
+		{ "4240,no_such_waggon", 'part 2: no vehicle model matches "no_such_waggon"' },
+		{ "4240,box", "part 2: 2 models match" },
+		{ "4240,waggon", "part 2: 3 models match" },
+		{ "4240,not_a_vehicle", 'part 2: no vehicle model matches "not_a_vehicle"' },
+		{ "4240,4396,bus_1900", "part 3 (101) is ROAD: only rail and tram vehicles make a train of parts" },
+		{ "bus_1900,truck_1900", "part 1 (101) is ROAD" },
+		{ "4240,tram_1900_trailer", "part 2 (4501) is TRAM, part 1 is RAIL: all parts must be of one carrier" },
+		{ "4396,4398", "no part has an engine with power" },
+		{ "4240,odd_loco", "part 2 (4600): its carrier cannot be read" },
+	}
+	for i, case in ipairs(cases) do
+		local g = partsGame()
+		send(g, 530 + i, "buy", string.format('{ parts = %q, depot = 302 }', case[1]))
+		frames(g, FIRST)
+		local a, n = final(g, 530 + i)
+		eq(n, 1, case[1])
+		eq(a.ok, false, case[1])
+		truthy(a.error:find(case[2], 1, true), case[1] .. ": " .. tostring(a.error))
+		eq(#buyCmds(g), 0, case[1] .. ": nothing sent")
+		eq(g.guiChanges, nil, case[1]); eq(g.crashed, nil, case[1]); eq(g.balance, 100000000)
+	end
+	-- model and parts both, and --via cmd: refused by the arguments, nothing sent
+	for i, case in ipairs({ { '{ parts = "4240,4396", model = "4240", depot = 302 }', "not both" },
+		{ '{ parts = "4240,4396", depot = 302, via = "cmd" }', "via gui only" } }) do
+		local g = partsGame()
+		send(g, 545 + i, "buy", case[1])
+		frames(g, FIRST)
+		local a, n = final(g, 545 + i)
+		eq(n, 1); eq(a.ok, false); truthy(a.error:find(case[2], 1, true), tostring(a.error))
+		eq(#buyCmds(g), 0); eq(g.crashed, nil)
+	end
+end)
+
+test("buy --parts: an engine refusal (no money for the second train) answers once with what was bought", function()
+	local g = partsGame({ balance = 600000 })
+	send(g, 550, "buy", '{ parts = "4240,4396,4396,4396", depot = 302, count = 2 }')
+	frames(g, FIRST)
+	local a, n = final(g, 550)
+	eq(n, 1); eq(a.ok, false); eq(g.crashed, nil)
+	eq(#a.vehicles, 1, "the first one was bought"); truthy(a.error:find("money"), a.error)
+	g = partsGame({ buyFails = true })
+	send(g, 551, "buy", '{ parts = "4240,4396", depot = 302 }')
+	frames(g, FIRST)
+	a, n = final(g, 551)
+	eq(n, 1); eq(a.ok, false); eq(g.crashed, nil); eq(#a.vehicles, 0)
+end)
+
+test("vehicle_configs.trainCheck in the speed control's state too: a bad train raises there, nothing built", function()
+	local g = partsGame()
+	local vc = dofile(root .. "/content/vehicle_configs.lua")
+	eq(vc.trainCheck({ 4240, 4396 }), nil)
+	truthy(vc.trainCheck({ 4240, 101 }):find("is ROAD"))
+	truthy(vc.trainCheck({ 4240, 790 }):find("is no vehicle model"))
+	truthy(vc.trainCheck({ 999999 }):find("is no vehicle model"))
+	eq(vc.trainCheck({}), "no parts")
+	local sent = 0
+	local function req(path)
+		if path == vc.VEHICLE_REACT_UTIL then return { HandleVehicleChanges = function() sent = sent + 1 end } end
+		error("no module", 0)
+	end
+	local report = {}
+	local ok, err = pcall(vc.performGui, req, { kind = "buy", parts = { 4240, 4501 }, count = 1, depot = 302 }, report)
+	eq(ok, false); truthy(tostring(err):find("one carrier"), tostring(err))
+	eq(sent, 0, "HandleVehicleChanges not called"); eq(#buyCmds(g), 0); eq(g.crashed, nil)
+	ok, err = pcall(vc.performGui, req, { kind = "buy", parts = { 4240, 4396 }, count = 1, depot = 302 }, {})
+	eq(ok, true, tostring(err)); eq(sent, 1, "a good train goes on")
+	local cfg = vc.newPartsConfig(function() error("no module", 0) end, { 4240, 4396 })
+	eq(#cfg.vehicles, 2); eq(cfg.vehicleGroups[2], 1); eq(cfg.muFileNames[2], "")
+end)
+
+test("fake engine: parts of two carriers in one buy config are the engine's assertion (the pre-check keeps them out)", function()
+	local g = partsGame()
+	local function part(id) return { part = { modelId = id, reversed = false, compartment2loadConfig = {} }, purchaseTime = 1, autoLoadConfig = {} } end
+	pcall(function() api.cmd.sendCommand(api.cmd.makeVehicleBuyCmd(0, 302, { vehicles = { part(4240), part(101) },
+		vehicleGroups = { 1, 1 }, muFileNames = { "", "" } })) end)
+	frames(g, 3)
+	truthy(g.crashed and g.crashed:find("another carrier"), tostring(g.crashed))
+	g = partsGame()
+	pcall(function() api.cmd.sendCommand(api.cmd.makeVehicleBuyCmd(0, 302, { vehicles = { part(4240), part(4396) },
+		vehicleGroups = { 1, 1 }, muFileNames = { "", "" } })) end)
+	frames(g, 3)
+	eq(g.crashed, nil)
+end)
+
 test("fake engine: a config whose groups do not add up, or a group that is not its unit, is the engine's assertion", function()
 	local g = muGame()
 	local function part(id, rev) return { part = { modelId = id, reversed = rev or false, compartment2loadConfig = {} }, purchaseTime = 1, autoLoadConfig = {} } end

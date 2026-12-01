@@ -360,6 +360,10 @@ function M.new(ctx)
 			for i, p in ipairs(job.mu.parts) do parts[i] = { modelId = p.modelId, name = p.name, forward = p.forward } end
 			out.multipleUnit = { id = job.mu.id, fileName = job.mu.fileName, name = job.mu.name, parts = core.array(parts) }
 		end
+		if job.parts then
+			-- the train as asked: each part's query, the model it matched, in order
+			out.parts = core.array(job.parts)
+		end
 		if job.gameTimeBefore and timeAfter and timeAfter ~= job.gameTimeBefore then out.warning = MOVED_WARNING end
 		if job.via == "cmd" and job.kind ~= "sell" and job.kind ~= "money" then out.notes[#out.notes + 1] = CMD_NOTE end
 		if job.via == "gui" then
@@ -367,8 +371,9 @@ function M.new(ctx)
 			if not job.picked and job.kind ~= "sell" then out.notes[#out.notes + 1] = NO_REPORT_NOTE end
 		end
 		for _, e in ipairs(job.entities) do out.vehicles[#out.vehicles + 1] = vehicleInfo(e) or { entity = e, gone = true } end
-		if job.mu then
-			-- what the engine holds of each train's grouping, so a game test sees the unit was taken as one
+		if job.mu or job.parts then
+			-- what the engine holds of each train's grouping, so a game test sees the unit was taken as one (or,
+			-- for parts, each part as its own group, as the store's cart sends them)
 			for _, v in ipairs(out.vehicles) do
 				local tv = v.entity and not v.gone and vehicleComponent(v.entity)
 				if tv then
@@ -479,7 +484,8 @@ function M.new(ctx)
 				return done(job)
 			end
 			submit(job, { kind = sourceEntity and "duplicate" or "buy", modelId = job.modelId, count = job.expected,
-				depot = depot, line = line, vehicle = sourceEntity, mu = job.mu and job.mu.id or nil })
+				depot = depot, line = line, vehicle = sourceEntity, mu = job.mu and job.mu.id or nil,
+				parts = job.parts and job.partIds or nil })
 		else
 			vc.fitAutoLoad(config)
 			job.sentParts = configParts(config)
@@ -502,11 +508,32 @@ function M.new(ctx)
 		end
 	end
 
-	-- args: model, depot, line, count, via. A model ending in .mu.lua is a multiple unit: the whole train its file
-	-- lists, as the store's multiple-unit row buys it (gui only, core.vehicleArgs)
+	-- args: model or parts, depot, line, count, via. A model ending in .mu.lua is a multiple unit: the whole train
+	-- its file lists, as the store's multiple-unit row buys it (gui only, core.vehicleArgs). parts: a train put
+	-- together part by part in the given order, as the store's cart buys one (gui only)
 	function handlers.buy(c)
 		local a, err = core.vehicleArgs("buy", c.args)
 		if not a then return fail(c.id, err) end
+		if a.parts then
+			local modelIds = {}
+			for i, q in ipairs(a.parts) do
+				local hit, why = core.matchModel(vehicleModels(q), q)
+				if not hit then return fail(c.id, string.format("part %d: %s", i, why)) end
+				modelIds[i] = hit.id
+			end
+			-- a train the engine could not build is refused here, before anything is sent (vc.trainCheck)
+			local bad, carriers = vc.trainCheck(modelIds)
+			if bad then return fail(c.id, bad) end
+			local job = newJob(c, "buy", a, modelIds)
+			job.depot, job.partIds = a.depot, modelIds
+			job.parts = {}
+			for i, id in ipairs(modelIds) do
+				job.parts[i] = { query = a.parts[i], modelId = id, fileName = job.storeParts[i].fileName, carrier = carriers[i] }
+			end
+			start(job, function() buyNew(job, nil, a.depot, a.line, nil) end)
+			say(string.format("buy %d: %d parts x%d at depot %d via %s", c.id, #modelIds, a.count, a.depot, a.via), 2)
+			return
+		end
 		if a.mu then
 			local mu = findMu(a.model)
 			local modelIds = {}

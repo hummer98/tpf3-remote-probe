@@ -105,6 +105,72 @@ function M.newMuConfig(req, mu)
 	return config
 end
 
+-- a train put together part by part (buy --parts), as the store's cart sends one (onClickBuyWithCart): each part a
+-- group of its own (vehicleGroups 1 each, muFileNames "" each: the cart's groups for parts that are no multiple
+-- unit), all forward, in the order given. Unlike the cart, nothing is moved to the front: the order is the caller's.
+function M.newPartsConfig(req, modelIds)
+	local config = api.type.TransportVehicleConfig.new()
+	local parts, groups, names = {}, {}, {}
+	for i, id in ipairs(modelIds) do
+		parts[i] = M.makePart(req, id, true)
+		groups[i] = 1
+		names[i] = ""
+	end
+	config.vehicles = parts
+	config.vehicleGroups = groups
+	config.muFileNames = names
+	return config
+end
+
+-- the carrier's name (api.type.enum.Carrier) or the value as text, nil when none is read
+local CARRIERS = { "ROAD", "RAIL", "TRAM", "AIR", "WATER", "OTHER" }
+local function carrierName(v)
+	if v == nil then return nil end
+	for _, n in ipairs(CARRIERS) do
+		local ok, x = pcall(function() return api.type.enum.Carrier[n] end)
+		if ok and x ~= nil and x == v then return n end
+	end
+	return tostring(v)
+end
+
+-- Whether modelIds (in order) make a train the store would let one buy; nil when they do, else why. Checked before
+-- anything is sent, since a train the engine cannot build may be its assertion (which kills the game) rather than a
+-- refusal: every part a vehicle model; with 2 parts or more, one carrier for all, RAIL or TRAM (the store's
+-- acceptsMultiVehicle: no other carrier gets a cart), and power from some part's engine (the store greys out Buy,
+-- "Vehicles Are Not Valid", when the train has neither power nor thrust; vehicle_store_window.tl,
+-- vehicle_store_util.tl, 40444). One part is checked as --model is: a vehicle model, nothing more.
+-- Returns also the carrier's name of each part, for the answer.
+function M.trainCheck(modelIds)
+	local carriers, carrier, power = {}, nil, false
+	if type(modelIds) ~= "table" or #modelIds == 0 then return "no parts", carriers end
+	for i, id in ipairs(modelIds) do
+		local okM, meta = pcall(function() return api.res.modelRep.get(id).metadata end)
+		local tv = okM and meta and field(meta, "transportVehicle") or nil
+		if tv == nil then return string.format("part %d (%s) is no vehicle model", i, tostring(id)), carriers end
+		carriers[i] = carrierName(field(tv, "carrier"))
+		local land = field(meta, "landVehicle")
+		local engines = land and toList(field(land, "engines")) or {}
+		local first = engines[1]
+		if first ~= nil and (tonumber(field(first, "power")) or 0) > 0 then power = true end
+	end
+	if #modelIds == 1 then return nil, carriers end
+	for i = 1, #modelIds do -- not ipairs: a part whose carrier is not read leaves a hole
+		local c = carriers[i]
+		if c == nil then return string.format("part %d (%s): its carrier cannot be read", i, tostring(modelIds[i])), carriers end
+		if c ~= "RAIL" and c ~= "TRAM" then
+			return string.format("part %d (%s) is %s: only rail and tram vehicles make a train of parts", i,
+				tostring(modelIds[i]), c), carriers
+		end
+		carrier = carrier or c
+		if c ~= carrier then
+			return string.format("part %d (%s) is %s, part 1 is %s: all parts must be of one carrier", i,
+				tostring(modelIds[i]), c, carrier), carriers
+		end
+	end
+	if not power then return "no part has an engine with power: the train could not move (the store would not sell it)", carriers end
+	return nil, carriers
+end
+
 -- as manager_window.tl duplicateVehicles: a copy of the vehicle's config whose parts are new. Returns the config
 -- and the parts' model ids.
 function M.cloneConfig(vehicleConfig)
@@ -247,7 +313,13 @@ function M.performGui(req, r, report)
 	local config, changes
 	if r.kind == "buy" or r.kind == "duplicate" then
 		local entity = -1 -- the store marks a new vehicle with a negative entity; the clone button with -source-1
-		if r.kind == "buy" and r.mu then
+		if r.kind == "buy" and r.parts then
+			-- checked again in this state: the guiUpdate state checked it before sending, but a bad train here
+			-- could be the engine's assertion
+			local why = M.trainCheck(r.parts)
+			if why then error(why, 0) end
+			config = M.newPartsConfig(req, r.parts)
+		elseif r.kind == "buy" and r.mu then
 			local mu, err = M.muParts(r.mu)
 			if not mu then error(err, 0) end
 			config = M.newMuConfig(req, mu)
