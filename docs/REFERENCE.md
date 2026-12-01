@@ -2406,6 +2406,15 @@ mod's code, and was checked against no running copy of it.
 - The recipe is not the store window's react state, so it is not known whether it shares module instances. Mods
   that replace files or rewrite `metadata.cost` reach it; mods that patch module tables at run time may not.
 - `--via cmd` sends the engine commands only, with `purchaseTime` 0 (see Safety).
+- `--depot` and `--line` are checked before anything is sent (buy, its `.mu.lua` and `--parts` forms, and duplicate,
+  both gui and cmd). The depot must be a vehicle depot (its entity as `depots` lists it). A construction whose
+  `depots` hold exactly one depot is read as that depot: the answer gives `depotGiven` (the id asked for) and a
+  note, and the buy names the depot. A construction with none or two (the note lists them), or any other id, is
+  refused with the reason, and so is a `--line` that is not a line (`lines` lists them). The recipe checks the same
+  again before it sends. Why: a buy whose depot was a construction's id (2026-12-02 05:53 JST, `build` answered
+  with it) made the engine assert (`GetComponentDataIndex`, the entity has no `VEHICLE_DEPOT`) and the game died
+  【計測】. That the construction's `depots` holds the one depot is read from the construction, not yet seen in a
+  game for a rail depot【推測】.
 - Answers: `via`, `balanceBefore` / `balanceAfter` (`getPlayersBalance`, read 3 frames after the result), `spent`
   (negative for a sale), `gameTimeBefore` / `gameTimeAfter`, `storeParts` (per part: model id, file name, price and
   price scale before sending and when answering), `storePriceTotal` (sum of the parts' price times count, as the

@@ -2153,6 +2153,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'   # tf3ctl.py: 偽のゲー
   ゲーム内では未確認です [推測]: 店の外から送ったこの config をエンジンが受けるか、purchaseTime が入るか、carrier と
   出力に読むメタデータの欄 (`transportVehicle.carrier`・`landVehicle.engines[].power`)、エンジンが断る列車でどうなるか。
   テスト用のエンジンは、carrier が混ざった列車を落ちる扱い (悪いほうの場合) にしています [推測]。
+- `--depot` と `--line` は、送る前に確認します（`buy` の 3 つの形と `duplicate`、gui も cmd も）。`--depot` は車庫そのもの（`depots` が並べる entity）でなければなりません。車庫が 1 つだけ入った construction の id は、その車庫として読み替え、返事の `depotGiven` に元の id を書き、`notes` に読み替えたと書きます。車庫が無い・2 つ以上ある construction や、それ以外の id は、理由を書いて送る前に断ります（2 つ以上のときは車庫の id を並べます）。`--line` が路線でなければ、同じく断ります（`lines` が並べる id）。レシピ側でも送る前に同じ確認をします。理由: 車庫でない id（2026-12-02 05:53 JST、`build` が返した construction の id を `--depot` に渡した）で、エンジンが `GetComponentDataIndex` で止まり、ゲームが落ちました[計測]。construction の `depots` に車庫が 1 つ入ることは construction から読んだもので、鉄道の車庫ではまだ見ていません [推測]。
 - `buy` は `--depot` が必須です (店は車庫から開いたときだけ車庫を決める)。台数は 1-20。`--line` の先頭の停車駅は
   0 番。`duplicate` は本体の複製と同じく config を写し、部品を purchaseTime 0・maintenanceState 1 にします。車庫と
   路線の既定は `findBestLineAndDepotForVehicle`。

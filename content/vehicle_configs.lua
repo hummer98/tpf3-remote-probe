@@ -171,6 +171,47 @@ function M.trainCheck(modelIds)
 	return nil, carriers
 end
 
+-- a component of e, nil when e has none. Read in pcall: a lookup that fails is the same as none here.
+local function componentOf(e, kind)
+	local ok, v = pcall(function() return api.engine.getComponent(e, api.type.ComponentType[kind]) end)
+	return ok and v or nil
+end
+
+-- --depot of a buy or a duplicate, checked before the engine is asked: its buy command asserts
+-- (GetComponentDataIndex, 2026-12-02 05:53 JST) on an entity without VEHICLE_DEPOT, and a depot's construction
+-- (what `build` answers with) is such an entity. So: the entity itself when it is a depot; the one depot of a
+-- construction that has exactly one (the depots command lists the depot, not its construction). Returns the
+-- depot's entity and, when it was read from a construction, the id given; or nil and why.
+function M.depotFor(id)
+	if componentOf(id, "VEHICLE_DEPOT") ~= nil then return id end
+	local con = componentOf(id, "CONSTRUCTION")
+	if con == nil then
+		return nil, string.format("depot %d is neither a vehicle depot nor a construction (the depots command lists the depots)", id)
+	end
+	local list = toList(field(con, "depots"))
+	if #list == 0 then
+		return nil, string.format("depot %d is a construction with no depot in it (the depots command lists the depots)", id)
+	end
+	if #list > 1 then
+		local ids = {}
+		for i, d in ipairs(list) do ids[i] = tostring(d) end
+		return nil, string.format("depot %d is a construction with %d depots (%s): give one of them (the depots command lists them)",
+			id, #list, table.concat(ids, ", "))
+	end
+	local d = tonumber(list[1])
+	if d == nil or componentOf(d, "VEHICLE_DEPOT") == nil then
+		return nil, string.format("depot %d: its one depot %s is not a vehicle depot", id, tostring(list[1]))
+	end
+	return d, id
+end
+
+-- --line of a buy or a duplicate: it must be a line (a LINE component), or the engine refuses the vehicle only
+-- after it is bought. Returns nil, or why.
+function M.checkLine(id)
+	if componentOf(id, "LINE") ~= nil then return nil end
+	return string.format("line %d is not a line (the lines command lists them)", id)
+end
+
 -- as manager_window.tl duplicateVehicles: a copy of the vehicle's config whose parts are new. Returns the config
 -- and the parts' model ids.
 function M.cloneConfig(vehicleConfig)
@@ -312,6 +353,14 @@ function M.performGui(req, r, report)
 	local onFail = function(reason) report.failures[#report.failures + 1] = tostring(reason) end
 	local config, changes
 	if r.kind == "buy" or r.kind == "duplicate" then
+		-- the depot and line as the guiUpdate state checked them (depotFor, checkLine), once more here: the
+		-- engine's assertion is not caught by anything on the way
+		local depot, why = M.depotFor(r.depot)
+		if depot == nil then error(why, 0) end
+		if r.line and r.line >= 0 then
+			local whyLine = M.checkLine(r.line)
+			if whyLine then error(whyLine, 0) end
+		end
 		local entity = -1 -- the store marks a new vehicle with a negative entity; the clone button with -source-1
 		if r.kind == "buy" and r.parts then
 			-- checked again in this state: the guiUpdate state checked it before sending, but a bad train here
@@ -342,7 +391,7 @@ function M.performGui(req, r, report)
 		vru.HandleVehicleChanges(changes, {},
 			-- no line for the base: onBuy sends the vehicle (sendToLine), with stop 0 as the base would (the line
 			-- manager works its first stop out by its send scheme; the store gives none)
-			function() return { -1, r.depot } end,
+			function() return { -1, depot } end, -- the depot as checked above (a construction's one depot, read)
 			function() return 0 end,
 			onBuy, onFail)
 	elseif r.kind == "replace" then

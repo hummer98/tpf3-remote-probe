@@ -2743,6 +2743,8 @@ end
 local function vehicleGame(opts)
 	opts = opts or {}
 	opts.saves = opts.saves or SAVES
+	-- lines 21 and 23 are the lines the vehicle tests send to; a --line must be a LINE (checkLine), so they exist
+	opts.lines = opts.lines or { [21] = { name = "Bus 1", stops = {} }, [23] = { name = "Ship 1", stops = {} } }
 	local g = newGame(opts)
 	if not opts.noSpeedControl then
 		local exports = loadSpeedScript()
@@ -2949,6 +2951,98 @@ local function buyCmds(g)
 	for _, c in ipairs(g.commands) do if c.kind == "buy" then out[#out + 1] = c end end
 	return out
 end
+
+-- regression: a buy whose --depot is a construction's id (the id `build` answers with, 15666 in 2026-12-02 05:53
+-- JST) made TF3 die (GetComponentDataIndex, the entity has no VEHICLE_DEPOT). A construction with one depot is read
+-- as that depot; the other ids are refused before anything is sent (the fake dies on a buy to a non-depot now)
+local function depotConstructions()
+	return { [15666] = { fileName = "depots/rail/rail_depot.con", depots = { 301 } },
+		[15667] = { fileName = "station/rail/some.con", depots = {} },
+		[15668] = { fileName = "depots/rail/two.con", depots = { 301, 302 } } }
+end
+
+test("buy: a construction with one depot goes as that depot; the answer says it was read", function()
+	local g = vehicleGame({ constructionComps = depotConstructions() })
+	send(g, 510, "buy", '{ model = "bus_1900", depot = 15666 }')
+	frames(g, FIRST)
+	local a, n = final(g, 510)
+	eq(n, 1, "one answer")
+	eq(a.ok, true, tostring(a.error))
+	eq(g.crashed, nil)
+	eq(a.depotGiven, 15666)
+	eq(#buyCmds(g), 1); eq(buyCmds(g)[1].depot, 301, "the buy names the depot, not the construction")
+	local said = false
+	for _, note in ipairs(a.notes) do said = said or tostring(note):find("one depot", 1, true) ~= nil end
+	truthy(said, "a note says the depot was read from the construction")
+end)
+
+test("buy and duplicate: a construction with no depot, with two, an entity that is neither, or a non-line --line answer once and send nothing", function()
+	local cases = {
+		{ "buy", '{ model = "bus_1900", depot = 15667 }', "no depot in it" },
+		{ "buy", '{ model = "bus_1900", depot = 15668 }', "2 depots (301, 302)" },
+		{ "buy", '{ model = "bus_1900", depot = 99999 }', "neither a vehicle depot nor a construction" },
+		{ "buy", '{ model = "bus_1900", depot = 15667, via = "cmd" }', "no depot in it" },
+		{ "buy", '{ model = "bus_1900", depot = 301, line = 301 }', "line 301 is not a line" },
+		{ "buy", '{ parts = "101", depot = 15667 }', "no depot in it" },
+		{ "duplicate", '{ vehicle = 601, depot = 15667 }', "no depot in it" },
+		{ "duplicate", '{ vehicle = 601, depot = 15668 }', "2 depots" },
+		{ "duplicate", '{ vehicle = 601, depot = 301, line = 301 }', "line 301 is not a line" },
+	}
+	for i, case in ipairs(cases) do
+		local g = vehicleGame({ constructionComps = depotConstructions(), fleet = { [601] = fleetOf(101, 5) } })
+		send(g, 520 + i, case[1], case[2])
+		frames(g, FIRST)
+		local a, n = final(g, 520 + i)
+		local label = case[1] .. " " .. case[2]
+		eq(n, 1, label .. ": one answer")
+		eq(a.ok, false, label)
+		truthy(tostring(a.error):find(case[3], 1, true), label .. ": " .. tostring(a.error))
+		eq(g.crashed, nil, label .. ": the game does not die")
+		eq(#buyCmds(g), 0, label .. ": nothing sent")
+	end
+end)
+
+test("duplicate: a construction with one depot is read as that depot; the copy goes there", function()
+	local g = vehicleGame({ constructionComps = depotConstructions(), fleet = { [601] = fleetOf(101, 5) } })
+	send(g, 530, "duplicate", '{ vehicle = 601, depot = 15666 }')
+	frames(g, FIRST)
+	local a = final(g, 530)
+	eq(a.ok, true, tostring(a.error)); eq(g.crashed, nil)
+	eq(a.depotGiven, 15666); eq(buyCmds(g)[1].depot, 301)
+end)
+
+test("buy --parts: the depot is checked the same way (a construction with one depot is read; another is refused)", function()
+	local g = vehicleGame({ constructionComps = depotConstructions() })
+	send(g, 531, "buy", '{ parts = "101", depot = 15666 }')
+	frames(g, FIRST)
+	local a = final(g, 531)
+	eq(a.ok, true, tostring(a.error)); eq(g.crashed, nil); eq(buyCmds(g)[1].depot, 301)
+end)
+
+test("the speed control's recipe checks the depot and the line again before it sends (guiUpdate's check is not the only one)", function()
+	local g = vehicleGame({ constructionComps = depotConstructions() })
+	local vc = dofile(root .. "/content/vehicle_configs.lua")
+	local sent, sentDepot = 0, nil
+	local function req(path)
+		if path == vc.VEHICLE_REACT_UTIL then
+			return { HandleVehicleChanges = function(_, _, depotOf)
+				sent = sent + 1
+				sentDepot = depotOf()[2]
+			end }
+		end
+		error("no module", 0)
+	end
+	local ok, err = pcall(vc.performGui, req, { kind = "buy", modelId = 101, count = 1, depot = 15667 }, {})
+	eq(ok, false); truthy(tostring(err):find("no depot in it", 1, true), tostring(err))
+	ok, err = pcall(vc.performGui, req, { kind = "buy", modelId = 101, count = 1, depot = 301, line = 301 }, {})
+	eq(ok, false); truthy(tostring(err):find("is not a line", 1, true), tostring(err))
+	eq(sent, 0, "HandleVehicleChanges not called"); eq(#buyCmds(g), 0); eq(g.crashed, nil)
+	ok, err = pcall(vc.performGui, req, { kind = "buy", modelId = 101, count = 1, depot = 301 }, {})
+	eq(ok, true, tostring(err)); eq(sent, 1, "a depot goes on"); eq(sentDepot, 301)
+	-- a construction's id that reaches the recipe is read as its depot here too: the depot sent is the depot
+	ok, err = pcall(vc.performGui, req, { kind = "buy", modelId = 101, count = 1, depot = 15666 }, {})
+	eq(ok, true, tostring(err)); eq(sent, 2); eq(sentDepot, 301, "the depot, not the construction, goes to the base")
+end)
 
 test("core: a model ending in .mu.lua is a multiple unit, bought via gui only and never replaced", function()
 	truthy(core.isMuName("shinkansen_0s.mu.lua")); truthy(core.isMuName("vehicle/train/tgv/TGV.MU.LUA"))
@@ -4063,6 +4157,7 @@ local function lineWorld(extra)
 		},
 		positions = { [11] = { 50, 0 } },
 		names = { [11] = "Emsworth" },
+		lines = {}, -- the lines a test makes (the lines command reads them): none at the start
 	}
 	for k, v in pairs(extra or {}) do w[k] = v end
 	return vehicleGame(w)

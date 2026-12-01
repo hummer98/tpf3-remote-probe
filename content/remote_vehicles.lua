@@ -308,7 +308,8 @@ function M.new(ctx)
 	local function newJob(c, kind, a, modelIds)
 		local job = { id = c.id, kind = kind, via = a.via, deadline = appTime() + ASYNC_TIMEOUT_SEC,
 			balanceBefore = balance(), gameTimeBefore = gameTime(), entities = {}, entitySet = {}, failures = {},
-			expected = a.count or 1, line = a.line, lineResult = {}, lineRefusal = {}, lineFailures = {} }
+			expected = a.count or 1, line = a.line, lineResult = {}, lineRefusal = {}, lineFailures = {},
+			depotGiven = a.depotGiven }
 		job.storeParts = {}
 		for _, id in ipairs(modelIds or {}) do
 			local m = modelInfo(id)
@@ -363,6 +364,11 @@ function M.new(ctx)
 		if job.parts then
 			-- the train as asked: each part's query, the model it matched, in order
 			out.parts = core.array(job.parts)
+		end
+		if job.depotGiven then
+			out.depotGiven = job.depotGiven
+			out.notes[#out.notes + 1] = string.format("depot %d is a construction with one depot: sent as that depot (%d)",
+				job.depotGiven, job.depot)
 		end
 		if job.gameTimeBefore and timeAfter and timeAfter ~= job.gameTimeBefore then out.warning = MOVED_WARNING end
 		if job.via == "cmd" and job.kind ~= "sell" and job.kind ~= "money" then out.notes[#out.notes + 1] = CMD_NOTE end
@@ -514,6 +520,15 @@ function M.new(ctx)
 	function handlers.buy(c)
 		local a, err = core.vehicleArgs("buy", c.args)
 		if not a then return fail(c.id, err) end
+		-- refused before anything is sent (vehicle_configs.depotFor, checkLine)
+		local depot, read = vc.depotFor(a.depot)
+		if depot == nil then return fail(c.id, read) end
+		if read then a.depotGiven = read end
+		a.depot = depot
+		if a.line ~= nil then
+			local whyLine = vc.checkLine(a.line)
+			if whyLine then return fail(c.id, whyLine) end
+		end
 		if a.parts then
 			-- a query asked again (39 of the same wagon) is matched once: each match reads every model
 			local modelIds, seen = {}, {}
@@ -573,7 +588,14 @@ function M.new(ctx)
 			if line and line < 0 then line = nil end
 			if depot == nil or depot < 0 then return fail(c.id, "no depot found for vehicle " .. a.vehicle .. "; give one") end
 		end
-		local job = newJob(c, "duplicate", { via = a.via, line = line }, modelIds)
+		local read
+		depot, read = vc.depotFor(depot)
+		if depot == nil then return fail(c.id, read) end
+		if line ~= nil then
+			local whyLine = vc.checkLine(line)
+			if whyLine then return fail(c.id, whyLine) end
+		end
+		local job = newJob(c, "duplicate", { via = a.via, line = line, depotGiven = read }, modelIds)
 		job.source, job.depot = vehicleInfo(a.vehicle), depot
 		job.finish = function(out) out.source, out.depot, out.line = job.source, job.depot, job.line end
 		start(job, function() buyNew(job, config, depot, line, a.vehicle) end)

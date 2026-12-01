@@ -661,8 +661,15 @@ function M.new(dir, opts)
 			end
 		end
 		if cmd.kind == "buy" then
+			-- TF3 asserts in GetComponentDataIndex when the depot entity has no VEHICLE_DEPOT (2026-12-02 05:53 JST:
+			-- a construction's id as the depot, and the game died); the fake dies the same way
+			if not depots[cmd.depot] then
+				g.crashed = string.format("Engine.h:322 GetComponentDataIndex: Assertion 'it != components.end()' failed, " ..
+					"Entity %d, Component Type VEHICLE_DEPOT", cmd.depot)
+				error(g.crashed)
+			end
 			local price = configPrice(cmd.config)
-			if opts.buyFails or not depots[cmd.depot] or g.balance < price then return false end
+			if opts.buyFails or g.balance < price then return false end
 			g.balance = g.balance - price
 			g.nextEntity = g.nextEntity + 1
 			local c = copy(cmd.config)
@@ -1185,7 +1192,8 @@ function M.new(dir, opts)
 					local cc = constructionComps[e]
 					if not cc then return nil end
 					local params = copy(cc.params or {})
-					return { fileName = cc.fileName, params = params,
+					-- depots: the entities of the construction's depots (a depot's construction: one; opts.constructionComps)
+					return { fileName = cc.fileName, params = params, depots = cc.depots and copy(cc.depots) or nil,
 						params_native = (not cc.noNative) and cc.params and native(copy(cc.params)) or nil }
 				end
 				if kind == "TRANSPORT_VEHICLE" then
