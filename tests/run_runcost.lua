@@ -266,7 +266,10 @@ return function(h)
 				{ type = "MAINTENANCE", maintenance = "VEHICLE", values = { -1, -2 } },
 				{ type = "MAINTENANCE", maintenance = "VEHICLE_MAINTENANCE", values = { -30, -40 } },
 				{ type = "MAINTENANCE", maintenance = "INFRASTRUCTURE", construction = "STREET", values = { -5, -6 } } },
-			RAIL = { { type = "MAINTENANCE", maintenance = "VEHICLE", values = { -7, -8 } } } } } }
+			RAIL = { { type = "MAINTENANCE", maintenance = "VEHICLE", values = { -7, -8 } } },
+			-- carriers never used: rows of 0 alike, which say nothing about each other
+			WATER = { { type = "MAINTENANCE", maintenance = "VEHICLE", values = { 0, 0 } } },
+			AIR = { { type = "MAINTENANCE", maintenance = "VEHICLE", values = { 0, 0 } } } } } }
 		local balances = { [601] = { { 100, -40, J.Maintenance.VEHICLE }, { 200, -9, J.Maintenance.VEHICLE_MAINTENANCE },
 			{ 300, 70 } }, [603] = { { 150, -11, J.Maintenance.VEHICLE } } }
 		local g = game(spec, { vehicleBalances = balances })
@@ -282,6 +285,8 @@ return function(h)
 		eq(road.vehicleMaintenance[2], -40)
 		eq(a.table.carriers.TRAM.sameAs, "ROAD", "TRAM's rows are ROAD's")
 		eq(a.table.carriers.RAIL.vehicleRunning[1], -7); eq(a.table.carriers.RAIL.sameAs, nil)
+		eq(#a.table.carriers.AIR.rows, 1); eq(a.table.carriers.AIR.sameAs, nil, "rows all 0: no sameAs")
+		eq(a.table.carriers.WATER.sameAs, nil)
 		eq(a.table.total[2], -20); eq(a.table.balance[1], 100)
 		local now = a.gameTime
 		truthy(now >= 1000)
