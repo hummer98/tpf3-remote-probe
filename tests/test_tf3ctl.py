@@ -1147,7 +1147,8 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn('part 2: no vehicle model matches "no_such_part"', res["error"])
         code, res = self.ctl("buy", "--parts", "bus_1900,bus_1900", "--depot", "301")
         self.assertEqual(code, 1, res)
-        self.assertIn("part 1", res["error"])
+        self.assertIn("part 1 (", res["error"])
+        self.assertIn("cannot be read", res["error"])  # the fake game's buses carry no carrier
         code, res = self.ctl("vehicles")
         self.assertEqual((code, res["total"]), (0, 1), "nothing bought")
 

@@ -515,11 +515,15 @@ function M.new(ctx)
 		local a, err = core.vehicleArgs("buy", c.args)
 		if not a then return fail(c.id, err) end
 		if a.parts then
-			local modelIds = {}
+			-- a query asked again (39 of the same wagon) is matched once: each match reads every model
+			local modelIds, seen = {}, {}
 			for i, q in ipairs(a.parts) do
-				local hit, why = core.matchModel(vehicleModels(q), q)
-				if not hit then return fail(c.id, string.format("part %d: %s", i, why)) end
-				modelIds[i] = hit.id
+				if seen[q] == nil then
+					local hit, why = core.matchModel(vehicleModels(q), q)
+					if not hit then return fail(c.id, string.format("part %d: %s", i, why)) end
+					seen[q] = hit.id
+				end
+				modelIds[i] = seen[q]
 			end
 			-- a train the engine could not build is refused here, before anything is sent (vc.trainCheck)
 			local bad, carriers = vc.trainCheck(modelIds)

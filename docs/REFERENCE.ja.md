@@ -2142,10 +2142,11 @@ python3 -m unittest discover -s tests -p 'test_*.py'   # tf3ctl.py: 偽のゲー
   `vehicleGroups = { 1, 1, ... }`、`muFileNames = { "", "", ... }` で、同じ `HandleVehicleChanges` を通します
   (purchaseTime は店と同じ)。順は指定のままです (機関車を先頭に並べ替えません)。送る前に断るもの (終了コード 1、
   何も買わない): 空の `--parts`・空の要素、100 を超える部品、`.mu.lua` の要素 (編成は `--model` で買う)、どのモデルにも
-  当たらない・2 つ以上に当たる部品 (`part N: ...`)、車両でないモデル。2 部品以上のときはさらに、carrier が読めない
+  当たらない・2 つ以上に当たる部品 (`part N: ...`。車両でないモデルには最初から当たらない)。2 部品以上のときはさらに、carrier が読めない
   部品、RAIL でも TRAM でもない部品 (店の `acceptsMultiVehicle` はこの 2 つだけ)、carrier が混ざった列車、出力 > 0 の
   エンジンを持つ部品が 1 つも無い列車 (店は「Vehicles Are Not Valid」で購入を押せなくする) [ソース]。レシピも送る前に
-  同じ確認をもう一度します。1 部品だけなら `--model` と同じに買います。gui だけで、`--parts` に `--via cmd` は断ります
+  同じ確認をもう一度します。1 部品だけなら `--model` と同じに買います (`muFileNames = {}`)。車庫が部品の carrier を受けるかは確認しません
+  (`--model` と同じ)。gui だけで、`--parts` に `--via cmd` は断ります
   (tf3ctl も送る前に断る)。`--depot`・`--line`・`--count` は `--model` と同じです。返事には `parts` (部品ごとの
   `query`・`modelId`・`fileName`・`carrier`) と、車両ごとにエンジンが持つ `vehicleGroups`・`muFileNames` が付きます。
   `storeParts`・`storePriceTotal`・`vehicleIds`・`vehicles[].parts` (`modelId`・`purchaseTime`) はほかの buy と同じです。

@@ -3280,8 +3280,9 @@ test("core: --parts is a list of queries in order, for buy via gui only, never w
 	-- the request the speed control reads: the parts' ids as numbers, in order; one that is no number drops the list
 	local req = core.vehicleRequests({ { id = 3, kind = "buy", parts = { 4240, "4396", 4396 }, count = 1, depot = 302 },
 		{ id = 4, kind = "buy", parts = { 4240, "x" }, depot = 302 }, { id = 5, kind = "buy", parts = {}, depot = 302 } })
+	eq(#req, 1, "the requests whose parts cannot be read are dropped whole, not bought as no model")
 	eq(#req[1].parts, 3); eq(req[1].parts[1], 4240); eq(req[1].parts[2], 4396); eq(req[1].modelId, nil)
-	eq(req[2].parts, nil); eq(req[3].parts, nil)
+	eq(#core.vehicleRequests({ { id = 7, kind = "buy", parts = "4240", depot = 302 } }), 0, "parts that are no list")
 	eq(core.vehicleRequests({ { id = 6, kind = "buy", modelId = 101 } })[1].parts, nil, "a single model as before")
 end)
 
@@ -3364,6 +3365,18 @@ test("buy --parts: a tram with its trailer goes; one part alone is bought as --m
 	a = final(g, 523)
 	eq(a.ok, true, tostring(a.error)); eq(g.crashed, nil)
 	eq(a.model.id, 4397); eq(#a.parts, 1); eq(#buyCmds(g)[1].config.vehicles, 1)
+	-- sent in --model's form, not the cart's: muFileNames empty, one group of 1
+	local c1 = buyCmds(g)[1].config
+	eq(#c1.muFileNames, 0); eq(#c1.vehicleGroups, 1); eq(c1.vehicleGroups[1], 1)
+	-- the order is the caller's: wagons first, the locomotive last, sent so
+	g = partsGame()
+	send(g, 524, "buy", '{ parts = "4396,4396,4240", depot = 302 }')
+	frames(g, FIRST)
+	a = final(g, 524)
+	eq(a.ok, true, tostring(a.error)); eq(g.crashed, nil)
+	local c3 = buyCmds(g)[1].config
+	eq(c3.vehicles[1].part.modelId, 4396); eq(c3.vehicles[3].part.modelId, 4240)
+	eq(#c3.muFileNames, 3); eq(c3.muFileNames[1], "")
 end)
 
 test("buy --parts refused before anything is sent: a missing, ambiguous or non-vehicle part; mixed carriers; road; no power", function()

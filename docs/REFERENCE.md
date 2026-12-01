@@ -2451,11 +2451,13 @@ mod's code, and was checked against no running copy of it.
   `muFileNames = { "", "", ... }`, through the same `HandleVehicleChanges` (purchaseTime as the store's). The order is
   kept as given (the locomotive is not moved to the front). Refused before sending (exit 1, nothing bought): an
   empty `--parts` or an empty element, more than 100 parts, a `.mu.lua` element (buy a multiple unit with
-  `--model`), a part that matches no model or more than one (`part N: ...`), a part that is no vehicle model, and,
+  `--model`), a part that matches no vehicle model (a model that is no vehicle is never matched) or more than one
+  (`part N: ...`), and,
   with two or more parts: a carrier that cannot be read, a part that is not RAIL or TRAM (the store's
   `acceptsMultiVehicle` takes only those), parts of different carriers, and no part with an engine of power > 0
   (the store greys out Buy for such a train, "Vehicles Are Not Valid") [ソース]. The recipe checks the same again
-  before it sends. A single part is bought like `--model`. Via gui only: `--via cmd` with `--parts` is refused
+  before it sends. A single part is bought like `--model` (`muFileNames = {}`). Whether the depot takes the parts'
+  carrier is not checked (as for `--model`). Via gui only: `--via cmd` with `--parts` is refused
   (tf3ctl refuses it before sending too). `--depot`, `--line` and `--count` work as for `--model`. The answer has
   `parts` (per part: `query`, `modelId`, `fileName`, `carrier`) and, per vehicle, the engine's `vehicleGroups`
   and `muFileNames`; `storeParts`, `storePriceTotal`, `vehicleIds` and `vehicles[].parts` (`modelId`,

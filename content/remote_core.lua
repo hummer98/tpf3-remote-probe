@@ -820,25 +820,28 @@ end
 -- the vehicle requests (gui way) the guiUpdate script hands the speed control: { { id, kind, modelId, count,
 -- depot, line, vehicle, mu, parts } } (mu: a multiple unit's id in multipleUnitRep, bought instead of modelId;
 -- parts: the model ids of a train put together part by part, in order), plain numbers only; anything else is left
--- out rather than guessed at (a parts list with one entry that is not a number goes whole: a train missing a part
--- would be bought as another train)
+-- out rather than guessed at (a parts list that is empty or has an entry that is no number drops the whole
+-- request: a train missing a part would be bought as another train, and without its parts the request would be a
+-- buy of no model)
 M.VEHICLE_KINDS = { buy = true, duplicate = true, replace = true, sell = true }
 function M.vehicleRequests(list)
 	local out = {}
 	if type(list) ~= "table" then return out end
 	for _, r in ipairs(list) do
 		if type(r) == "table" and tonumber(r.id) and M.VEHICLE_KINDS[r.kind] then
-			local parts
-			if type(r.parts) == "table" and #r.parts > 0 then
-				parts = {}
-				for i, id in ipairs(r.parts) do
-					if tonumber(id) == nil then parts = nil break end
-					parts[i] = tonumber(id)
+			local parts, bad
+			if r.parts ~= nil then
+				parts, bad = {}, type(r.parts) ~= "table" or #r.parts == 0
+				if not bad then
+					for i, id in ipairs(r.parts) do
+						if tonumber(id) == nil then bad = true break end
+						parts[i] = tonumber(id)
+					end
 				end
 			end
-			out[#out + 1] = { id = tonumber(r.id), kind = r.kind, modelId = tonumber(r.modelId), count = tonumber(r.count),
+			if not bad then out[#out + 1] = { id = tonumber(r.id), kind = r.kind, modelId = tonumber(r.modelId), count = tonumber(r.count),
 				depot = tonumber(r.depot), line = tonumber(r.line), vehicle = tonumber(r.vehicle), mu = tonumber(r.mu),
-				parts = parts }
+				parts = parts } end
 		end
 	end
 	return out

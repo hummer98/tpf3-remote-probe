@@ -318,7 +318,13 @@ function M.performGui(req, r, report)
 			-- could be the engine's assertion
 			local why = M.trainCheck(r.parts)
 			if why then error(why, 0) end
-			config = M.newPartsConfig(req, r.parts)
+			-- one part is sent as --model sends it (muFileNames {}, the store's own buy button): the cart's form
+			-- ({ "" }) is only ever sent by the store for rail and tram, and one part has no carrier rule here
+			if #r.parts == 1 then
+				config = M.newConfig(req, r.parts[1])
+			else
+				config = M.newPartsConfig(req, r.parts)
+			end
 		elseif r.kind == "buy" and r.mu then
 			local mu, err = M.muParts(r.mu)
 			if not mu then error(err, 0) end
