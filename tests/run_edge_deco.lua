@@ -113,12 +113,12 @@ return function(t)
 			eq(decoKeys(g.edges[a.edge].edgeDecorations), decoKeys(cs[2]), "the fake's built piece")
 			truthy(a.edgeDecorations.note:find("Not checked in a game yet", 1, true))
 		end
-		-- the template's defaults said (here none: town_old_medium has none)
+		-- the template's defaults said (town_new_medium_trees: alley both sides), and none sent all the same
 		local a = roadRun(g, 7811, string.format('{ from = "200,500", to = "200,580", snap = 0, type = %q, edgeDecorations = { "none" } }', TREES))
 		truthy(a.ok, a.error); eq(#a.edgeDecorations.templateDefaults, 2)
 		eq(a.edgeDecorations.templateDefaults[1].name, ALLEY); eq(a.edgeDecorations.templateDefaults[1].flag, false)
 		eq(a.edgeDecorations.templateDefaults[1].side, "right"); eq(a.edgeDecorations.templateDefaults[2].side, "left")
-		eq(#g.streetCmds[#g.streetCmds].comp.edgeDecorations, 0, "none: an empty list sent over the template's defaults")
+		eq(#g.streetCmds[#g.streetCmds].comp.edgeDecorations, 0, "none: an empty list sent (whether the engine then adds the defaults is not known)")
 		eq(#a.edgeDecorations.built, 0)
 		-- two decorations
 		a = roadRun(g, 7812, '{ from = "300,500", to = "300,580", snap = 0, edgeDecorations = { "alley:left", "barrier_a:right" } }')
@@ -139,8 +139,16 @@ return function(t)
 		local g2 = decoWorld()
 		roadRun(g2, 7822, string.format('{ from = "0,500", to = "0,580", snap = 0, type = %q, edgeDecorations = { "alley" } }', TREES))
 		local p, q = g.streetCmds[1], g2.streetCmds[1]
-		local fresh = api.type.SegmentAndEntity.new()
-		eq(#p.comp.edgeDecorations, #fresh.comp.edgeDecorations, "without it: the record's own value, untouched")
+		eq(#p.comp.edgeDecorations, 0)
+		-- the record's own value left alone: a record that comes with one (as the engine's might) is sent with it,
+		-- while none sends an empty list in its place
+		local preset = { { 52, false }, { 52, false }, { 52, false } }
+		local g3 = decoWorld({ segDecosPreset = preset })
+		roadRun(g3, 7825, string.format('{ from = "0,500", to = "0,580", snap = 0, type = %q }', TREES))
+		eq(decoKeys(g3.streetCmds[1].comp.edgeDecorations), decoKeys(preset), "without it: the record's own value, untouched")
+		roadRun(g3, 7826, '{ from = "100,500", to = "100,580", snap = 0, edgeDecorations = { "none" } }')
+		eq(#g3.streetCmds[2].comp.edgeDecorations, 0, "none: an empty list over the record's own")
+		truthy(not g3.crashed, g3.crashed)
 		for _, k in ipairs({ "node0", "node1", "roadTemplate", "roadStyle", "roadType", "type", "typeIndex" }) do eq(p.comp[k], q.comp[k], k) end
 		eq(#p.comp.laneConfigs, #q.comp.laneConfigs); eq(p.entity, q.entity)
 		eq(#q.comp.edgeDecorations, 2)
@@ -202,17 +210,49 @@ return function(t)
 		truthy(not g.crashed, g.crashed)
 	end)
 
-	test("fake: a street proposal with an edge decoration id the rep does not know is an assertion", function()
-		local g = decoWorld()
-		local ok = pcall(function()
+	test("the side's flag follows EDGE_DECO_LEFT both ways (flipped once a game shows true is right)", function()
+		local build = require("hummer_remote_probe::/remote_build.lua")
+		local saved = build.EDGE_DECO_LEFT
+		for _, left in ipairs({ true, false }) do
+			build.EDGE_DECO_LEFT = left
+			local g = decoWorld()
+			local id = api.res.edgeDecorationRep.find(ALLEY)
+			local a = roadRun(g, 7850, '{ from = "0,500", to = "0,580", snap = 0, edgeDecorations = { "alley:left" } }')
+			truthy(a.ok, a.error)
+			eq(decoKeys(g.streetCmds[#g.streetCmds].comp.edgeDecorations), decoKeys({ { id, left } }), "left as " .. tostring(left))
+			eq(a.edgeDecorations.built[1].side, "left")
+			a = roadRun(g, 7851, '{ from = "100,500", to = "100,580", snap = 0, edgeDecorations = { "alley:right" } }')
+			truthy(a.ok, a.error)
+			eq(decoKeys(g.streetCmds[#g.streetCmds].comp.edgeDecorations), decoKeys({ { id, not left } }), "right as " .. tostring(left))
+			eq(a.edgeDecorations.built[1].side, "right")
+			-- the template's defaults named by the same rule
+			a = roadRun(g, 7852, string.format('{ from = "200,500", to = "200,580", snap = 0, type = %q }', TREES))
+			eq(a.edgeDecorations.templateDefaults[1].flag, false); eq(a.edgeDecorations.templateDefaults[1].side, left and "right" or "left")
+		end
+		build.EDGE_DECO_LEFT = saved
+	end)
+
+	test("fake: a street proposal whose edge decoration is an id the rep does not know, or no { id, boolean }, dies", function()
+		local g = decoWorld({ height = function() return 0 end })
+		local function sendWith(decos)
+			local sp = api.type.SimpleProposal.new()
 			local e = api.type.SegmentAndEntity.new()
-			e.comp.edgeDecorations = { { 999, true } }
-			-- (through the fake's own check, as a proposal would go)
-			for _, d in ipairs(e.comp.edgeDecorations) do
-				if not g.decoNames[d[1] - 49] then error("street proposal: edge decoration " .. d[1]) end
-			end
-		end)
-		eq(ok, false)
-		eq(api.res.edgeDecorationRep.find("nope"), -1); eq(api.res.edgeDecorationRep.getName(api.res.edgeDecorationRep.find(ALLEY)), ALLEY)
+			e.entity = -1
+			e.comp.node0, e.comp.node1 = 8001, 8003
+			e.comp.position0, e.comp.position1 = { x = 100, y = 0, z = 2 }, { x = 300, y = 300, z = 0 }
+			e.comp.roadTemplate, e.comp.laneConfigs = TOWN_OLD, g.townLanes()
+			e.comp.edgeDecorations = decos
+			sp.streetProposal.edgesToAdd = { e }
+			g.crashed = nil
+			return pcall(api.cmd.sendCommand, api.cmd.makeWorldBuildProposalCmd(sp, {}, false, true), function() end)
+		end
+		local id = api.res.edgeDecorationRep.find(ALLEY)
+		eq(sendWith({ { id, true } }), true, "a known id and a boolean pass")
+		truthy(not g.crashed, g.crashed)
+		for _, bad in ipairs({ { { 999, true } }, { { id, 1 } }, { id }, "x" }) do
+			eq(sendWith(bad), false, tostring(bad))
+			truthy(tostring(g.crashed):find("street proposal: edge", 1, true), tostring(g.crashed))
+		end
+		eq(api.res.edgeDecorationRep.find("nope"), -1); eq(api.res.edgeDecorationRep.getName(id), ALLEY)
 	end)
 end

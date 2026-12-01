@@ -9,6 +9,10 @@
 -- Not checked in a game yet (written 2026-11-22): the answer says so.
 local M = {}
 
+-- the edgeDecorations flag taken for the left side (see edgeDecoration below). On M and read at each use: flipping
+-- it, once a game shows true is right, turns the sides sent and read both
+M.EDGE_DECO_LEFT = true
+
 local RESULT_SEC = 30 -- for the command's callback
 local SETTLE_FRAMES = 5 -- before the balance after a build is read: a cost booked after the callback is in it
 local MAX_SUGGEST = 12
@@ -1027,11 +1031,10 @@ function M.new(ctx)
 	-- for left here (a mod's wall tool labels true "links"), not checked in a game yet; the answer gives the flag
 	-- as sent and read back beside the side so named. A street template's defaults are {{ResName, boolean}}
 	-- (type.d.tl StreetTemplate.defaultEdgeDecorations)
-	local EDGE_DECO_LEFT = true
+	-- (M.EDGE_DECO_LEFT, set at the top of the file, is read at each use)
 	local function decoSide(flag)
-		if flag == EDGE_DECO_LEFT then return "left" end
-		if flag == not EDGE_DECO_LEFT then return "right" end
-		return "unread"
+		if type(flag) ~= "boolean" then return "unread" end
+		return flag == M.EDGE_DECO_LEFT and "left" or "right"
 	end
 	-- a template's default decorations as { { name, flag, side } }, or "unread"
 	local function defaultDecorations(t)
@@ -1644,7 +1647,8 @@ function M.new(ctx)
 	local NOTE_DECO = "edge decorations (BaseEdge.edgeDecorations: an edgeDecorationRep id and a side flag). Not " ..
 		"checked in a game yet: whether the engine takes them in a script's proposal, which side the flag true is " ..
 		"(taken for left of node0 -> node1 here), and whether a piece sent without them gets its template's " ..
-		"defaults (templateDefaults): read built, and look at it (frame)"
+		"defaults (templateDefaults), and whether one against its tags (alley wants a sidewalk, and no other " ..
+		"decorated one beside it) is refused or asserts: read built, and look at it (frame)"
 	local NOTE_DECO_YEARS = "a decoration out of its years (available false): whether the engine refuses it in a " ..
 		"script's proposal is not checked in a game yet"
 	local NOTE_CON = "joined to a construction's node (not a frozen one): its junction set-up was remade as a town " ..
@@ -1918,7 +1922,7 @@ function M.new(ctx)
 				for _, d in ipairs(p.spec.edgeDecorations) do
 					local ed, derr = edgeDecoration(d.res, year)
 					if not ed then return fail(c.id, at(i, "edgeDecorations") .. ": " .. derr) end
-					local flag = d.side == "left" and EDGE_DECO_LEFT or not EDGE_DECO_LEFT
+					local flag = (d.side == "left") == M.EDGE_DECO_LEFT
 					list[#list + 1] = { ed.id, flag }
 					sent[#sent + 1] = { name = ed.name, id = ed.id, side = d.side, flag = flag, availability = ed.availability,
 						available = ed.available }

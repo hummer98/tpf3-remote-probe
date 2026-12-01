@@ -716,7 +716,7 @@ python3 tools/tf3ctl.py road --from 1500,-300 --to 1620,-300 [--type town_new_sm
 python3 tools/tf3ctl.py road --from 1500,-300 --to 1620,-300 --dry-run --engine-check   # asks the engine (changes the game)
 python3 tools/tf3ctl.py road --from 1500,-300 --to 1620,-260 --align-to-edge from [--align-edge 9010] [--tangent-to 1,0]
 python3 tools/tf3ctl.py road --from 2564,2400,110 --to 2636,2400,110 --snap 1 --bridge concrete [--dry-run --engine-check]
-python3 tools/tf3ctl.py road --from 0,500 --to 0,700 --edge-decoration alley:left [--edge-decoration barrier_a:right]   # trees on one side
+python3 tools/tf3ctl.py road --from 0,500 --to 0,700 --edge-decoration alley:left   # trees on one side
 python3 tools/tf3ctl.py road --from-node 4077 [--from 1504.5,-300] --to 1620,-300 [--dry-run]   # join node 4077
 python3 tools/tf3ctl.py road --inspect-node 4077     # read only: what road reads of one node
 python3 tools/tf3ctl.py lights --node 4077 --off [--dry-run]   # test saves only (checked): a junction's light off
@@ -743,11 +743,12 @@ python3 tools/tf3ctl.py strips --edge 9010           # read only: the parallel s
   dimensions). Without `--bridge` the piece is plain (`NORMAL`, `typeIndex` -1), as before. Not checked in a game yet
   (pillars, abutments, a bridge low over the ground): look at it.
 - `--edge-decoration RES[:SIDE]` (written 2026-12-01, **not checked in a game yet**) puts edge decorations on the
-  piece (trees along a road: `alley`), once per decoration, at most 8: an edge decoration's resName as
+  piece (trees along a road: `alley`), given at most 8 times (`both` counts once): an edge decoration's resName as
   `api.res.edgeDecorationRep` knows it (`::/infrastructure/edge_addons/alley.edge`, a mod's
   `<modId>::/infrastructure/edge_addons/<name>.edge`), or a base one's file name (`alley`, `barrier_a`), then
-  `:left`, `:right` or `:both` (no side: both). `none` alone sends an empty list: no decoration, over the street
-  type's own (`town_new_medium_trees` has alley on both sides). Each is sent in the piece's
+  `:left`, `:right` or `:both` (no side: both). `none` alone sends an empty list in place of
+  what the piece's record holds; whether that keeps the street type's own off (`town_new_medium_trees` has alley on
+  both sides) is not checked: the engine may add them to an empty list as to a piece sent without the field. Each is sent in the piece's
   `BaseEdge.edgeDecorations` as `{ id, flag }` (`engine.d.tl`: `edgeDecorations : {{integer, boolean}}`; the id from
   `edgeDecorationRep.find`), both sides as two entries. Without `--edge-decoration` the field is not set: the piece
   is sent as before. Not with `--bridge` (not looked at on a bridge; alley's `incompatibleTags` include `bridge`); road only (not
@@ -761,7 +762,10 @@ python3 tools/tf3ctl.py strips --edge 9010           # read only: the parallel s
   to end; read `built` and look at the piece, and if the trees stand on the other side, `left` and `right` are the
   other way round); whether the engine takes the list from a script's proposal at all (`asSent: false` says it did
   not keep it); whether a piece sent without the field gets its street type's defaults (`built` without
-  `--edge-decoration` tells); whether `requiredTags` (alley wants a sidewalk) are checked or refused by the engine.
+  `--edge-decoration` tells); whether `requiredTags` / `incompatibleTags` (alley wants a sidewalk, and goes with no other
+  `decorated` one, such as `barrier_a`) are checked by the engine, and whether a proposal against them is refused
+  or asserts (first try a road with a sidewalk, in a test save, with `--dry-run --engine-check`); whether the sides
+  turn round with the piece when the engine lays it the other way (`built` then names node0 and node1 swapped).
 - `--from-node ID` / `--to-node ID` (written 2026-11-26): join that end to an existing road node by its entity id
   (as `road --inspect-node` and `lanes` give them), as it is, never a snap; alone, the end is the node's own point
   (`--from` / `--to` may then be left out). With `--from` / `--to` as well, the piece's end is that point while it

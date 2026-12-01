@@ -123,9 +123,10 @@ mod's hello file and waits for the answer file. Answers carry one JSON string; t
   tf3ctl.py road --from 2564,2400,110 --to 2636,2400,110 --snap 1 \
             --bridge hummer_pier_spike::/infrastructure/bridge/hps_pillarless.bridge [--dry-run --engine-check]
             # the piece as a bridge of that type (edge type BRIDGE); ends in the air by their z (or a node there)
-  tf3ctl.py road --from 0,500 --to 0,700 --edge-decoration alley:left [--edge-decoration barrier_a:right]
+  tf3ctl.py road --from 0,500 --to 0,700 --edge-decoration alley:left
             # the piece's edge decorations (trees: alley, from 1940): left, right or both (no side: both); none: an
-            # empty list. [guess] which side is left, and the engine taking them, not checked in a game yet
+            # empty list (whether that keeps a street type's own trees off: not checked). [guess] which side is
+            # left, and the engine taking them, not checked in a game yet
   tf3ctl.py road --batch pieces.json [--dry-run [--engine-check]] [--ignore-errors] [--remove-fields]
             # several pieces in one proposal, judged and built together (at most 16): a JSON list, each piece with
             # road's values (from, to, type, bridge, snap, tangent-from, tangent-to, align-to-edge, align-edge,
@@ -7769,10 +7770,10 @@ def make_parser():
                     "with the type's id; an unknown type, or one that carries no roads, is refused (nothing sent). "
                     "Give the ends' heights (X,Y,Z) for a piece in the air")
     rd.add_argument("--edge-decoration", action="append", metavar="RES[:SIDE]", help="an edge decoration on the "
-                    "piece (once per decoration, at most %d): an edge decoration's resName "
+                    "piece (given at most %d times; both counts once): an edge decoration's resName "
                     "(::/infrastructure/edge_addons/alley.edge: trees), or a base one's file name (alley), then "
-                    ":left, :right or :both (no side: both); none alone: an empty list (no decoration, over the "
-                    "street type's own). Without it the piece is sent as before. Not with --bridge; road only. An "
+                    ":left, :right or :both (no side: both); none alone: an empty list in the record's place (whether "
+                    "that keeps the street type's own off is not checked). Without it the piece is sent as before. Not with --bridge; road only. An "
                     "unknown one is refused (the names there; nothing sent); one out of its years is sent and said. "
                     "The answer's edgeDecorations: given, templateDefaults, sent (id, side), built (read back) and "
                     "asSent. [guess] which side is left (taken as left of from -> to), and the engine taking them, "

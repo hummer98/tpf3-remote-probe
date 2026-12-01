@@ -2126,8 +2126,10 @@ function M.installBuild(g, spec)
 	api.type.enum.BaseEdgeType = { NORMAL = 0, BRIDGE = 1, TUNNEL = 2 }
 	api.type.NodeAndEntity = { new = function() return { entity = 0, comp = { position = { x = 0, y = 0, z = 0 } } } end }
 	api.type.SegmentAndEntity = { new = function()
+		-- (spec.segDecosPreset: the record's own edgeDecorations, so that a test can tell a piece left alone from
+		-- one sent an empty list)
 		return { entity = 0, type = -1, comp = { node0 = -1, node1 = -1, type = 0, typeIndex = -1, laneConfigs = {},
-			edgeDecorations = {} }, streetEdge = {} }
+			edgeDecorations = spec.segDecosPreset and copy(spec.segDecosPreset) or {} }, streetEdge = {} }
 	end }
 	api.type.PlayerOwned = { new = function() return { player = -1 } end }
 	api.res.streetTemplateRep = {
@@ -2150,14 +2152,14 @@ function M.installBuild(g, spec)
 		end,
 	}
 	-- edge decorations (road --edge-decoration): spec.edgeDecos = { [resName] = { yearFrom, yearTo } }; by default
-	-- the base's alley (from 1940, edge_addons/alley.edge.lua), its old one and a noise barrier. Ids from 50, so that
+	-- the base's alley (from 1940, edge_addons/alley.edge.lua), its old one and a noise barrier (to 1940). Ids from 50, so that
 	-- one is never taken for a bridge's or a tunnel's. getAll gives { [id] = name } as the game's (res.d.tl
 	-- ResTypeRep). A street proposal's piece whose edgeDecorations name an id the rep does not know, or an entry
 	-- that is no { id, boolean }, is an assertion (a guess at what the engine asserts)
 	local edgeDecos = spec.edgeDecos or {
 		["::/infrastructure/edge_addons/alley.edge"] = { yearFrom = 1940 },
 		["::/infrastructure/edge_addons/alley_old.edge"] = { yearTo = 1940 },
-		["::/infrastructure/edge_addons/barrier_a.edge"] = {},
+		["::/infrastructure/edge_addons/barrier_a.edge"] = { yearTo = 1940 },
 	}
 	local decoNames = {}
 	for name in pairs(edgeDecos) do decoNames[#decoNames + 1] = name end
