@@ -1452,6 +1452,57 @@ function M.endOffset(at, node)
 	return { x = r3(dx), y = r3(dy), z = dz and r3(dz) or nil, flat = r3(flat),
 		length = r3(math.sqrt(flat * flat + (dz or 0) ^ 2)) }
 end
+-- edgeDecorations (road --edge-decoration): the piece's edge decorations (BaseEdge.edgeDecorations, engine.d.tl
+-- {{integer, boolean}}: an edgeDecorationRep id and a side), as a list of "RES[:left|right|both]" (no side: both)
+-- or the one word "none" (an empty list: no decoration). RES: an edge decoration's resName, or a base one's file
+-- name (alley: ::/infrastructure/edge_addons/alley.edge; remote_build.lua looks it up). The side is the text after
+-- the last ':' when it is left, right or both (a resName's own "::/" is never one). nil (not given): the field is
+-- not set, the piece as before. -> nil (not given), or a list of { res, side = "left" | "right" } (both: two
+-- entries, left first; none: empty), or nil and why
+M.EDGE_DECORATIONS_MAX = 8
+local EDGE_SIDES = { left = { "left" }, right = { "right" }, both = { "left", "right" } }
+function M.edgeDecorationsRequest(v)
+	if v == nil then return nil end
+	local function bad(why)
+		return nil, "edgeDecorations " .. why .. ": give a list of RES[:left|right|both] (an edge decoration's resName " ..
+			"or a base one's file name, e.g. alley:left), or none"
+	end
+	if type(v) == "string" then v = { v } end
+	if type(v) ~= "table" then return bad("must be a list") end
+	local n = 0
+	for _ in pairs(v) do n = n + 1 end
+	if n ~= #v then return bad("must be a list (1, 2, ... in order)") end
+	if n == 0 then return bad("is empty") end
+	if n > M.EDGE_DECORATIONS_MAX then return bad("has " .. n .. " entries: at most " .. M.EDGE_DECORATIONS_MAX) end
+	local out, seen = {}, {}
+	for i, spec in ipairs(v) do
+		if type(spec) ~= "string" or not spec:find("%S") or spec:find("[%c@]") or #spec > 512 then
+			return bad("entry " .. i .. " must be a text")
+		end
+		spec = spec:match("^%s*(.-)%s*$")
+		if spec:lower() == "none" then
+			if n > 1 then return bad("has none beside other entries") end
+			return {}
+		end
+		local res, side = spec, "both"
+		local head, tail = spec:match("^(.*):([^:]*)$")
+		tail = tail and tail:match("^%s*(.-)%s*$")
+		if head and EDGE_SIDES[tail:lower()] then
+			res, side = head:match("^%s*(.-)%s*$"), tail:lower()
+		elseif head and not tail:find("/", 1, true) and tail ~= "" and head:sub(-1) ~= ":" then
+			-- (a last part that is no path and no side: a side misspelt, not a resName)
+			return bad("entry " .. i .. ": side " .. tail .. " is none of left, right, both")
+		end
+		if res == "" or res:sub(-1) == ":" then return bad("entry " .. i .. " names no decoration") end
+		for _, sd in ipairs(EDGE_SIDES[side]) do
+			local key = res .. "\0" .. sd
+			if seen[key] then return bad("entry " .. i .. ": " .. res .. " on the " .. sd .. " side twice") end
+			seen[key] = true
+			out[#out + 1] = { res = res, side = sd }
+		end
+	end
+	return out
+end
 local function roadPiece(args, nodes)
 	local L = M.BUILD_LIMITS
 	local ends, named = {}, {}
@@ -1514,7 +1565,13 @@ local function roadPiece(args, nodes)
 		end
 		bridge = bridge:match("^%s*(.-)%s*$")
 	end
-	return { from = ends.from, to = ends.to, fromNode = named.from, toNode = named.to, snap = snap, type = t, bridge = bridge }
+	local decos, derr = M.edgeDecorationsRequest(args.edgeDecorations)
+	if derr then return nil, derr end
+	if decos and bridge then
+		return nil, "edgeDecorations goes with a plain piece only, not with bridge (not looked at on a bridge)"
+	end
+	return { from = ends.from, to = ends.to, fromNode = named.from, toNode = named.to, snap = snap, type = t, bridge = bridge,
+		edgeDecorations = decos }
 end
 
 -- the ways at a piece's ends (tangentFrom / tangentTo, alignToEdge, alignEdge) into p, or nil and why
@@ -1605,14 +1662,14 @@ end
 
 -- road --batch: several pieces in one SimpleProposal, so that the engine judges them together (one piece sent
 -- after another was refused where the two together may not be: two one-way roads out of one end of a four-lane
--- street, 2026-11-24). batch: a list of pieces, each with road's own values (from, to, type, bridge,
+-- street, 2026-11-24). batch: a list of pieces, each with road's own values (from, to, type, bridge, edgeDecorations,
 -- snap, tangentFrom, tangentTo, alignToEdge, alignEdge) and fromNode / toNode (roadPiece); the dry run,
 -- engineCheck, removeFields, removeBuildings, ignoreErrors and collisionDetail (with their fences) go for the whole batch, beside it.
 -- -> { batch = true, pieces, named = { [name] = { x, y, z (nil: the terrain's), at } }, and the options }
 M.ROAD_BATCH_MAX = 16
 M.ROAD_NAMED_SAME_M = 0.01 -- the ends that give a named node's point: this near each other (on the map, and in z)
 local PIECE_KEYS = { from = true, to = true, fromNode = true, toNode = true, type = true, bridge = true, snap = true,
-	tangentFrom = true, tangentTo = true, alignToEdge = true, alignEdge = true }
+	tangentFrom = true, tangentTo = true, alignToEdge = true, alignEdge = true, edgeDecorations = true }
 local BATCH_KEYS = { dryRun = true, engineCheck = true, removeFields = true, removeBuildings = true, ignoreErrors = true,
 	collisionDetail = true, _testSave = true, _testSaveRules = true, _coop = true }
 function M.roadBatchRequest(args)
@@ -1639,7 +1696,7 @@ function M.roadBatchRequest(args)
 			if BATCH_KEYS[k] then return nil, head .. tostring(k) .. " goes for the whole batch, beside it: nothing sent" end
 			if not PIECE_KEYS[k] then
 				return nil, head .. "unknown key " .. tostring(k) .. " (from, to, fromNode, toNode, type, bridge, snap, " ..
-					"tangentFrom, tangentTo, alignToEdge, alignEdge): nothing sent"
+					"tangentFrom, tangentTo, alignToEdge, alignEdge, edgeDecorations): nothing sent"
 			end
 		end
 		local p, perr = roadPiece(el, true)
@@ -1729,7 +1786,7 @@ M.COMMANDS.track = true
 M.CHANGES_GAME.track = true -- (its dry run too, as road's)
 M.TRACK_BATCH_MAX = M.ROAD_BATCH_MAX
 do -- (track's helpers kept out of the file's locals)
-	local TRACK_ROAD_ONLY = { "snap", "bridge", "alignToEdge", "alignEdge", "removeFields", "removeBuildings", "ignoreErrors" }
+	local TRACK_ROAD_ONLY = { "snap", "bridge", "edgeDecorations", "alignToEdge", "alignEdge", "removeFields", "removeBuildings", "ignoreErrors" }
 	local TRACK_PIECE_KEYS = { from = true, to = true, fromNode = true, toNode = true, type = true, tunnel = true,
 		tangentFrom = true, tangentTo = true }
 	-- a piece's road-only keys: why it is refused, or nil

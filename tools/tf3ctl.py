@@ -123,9 +123,13 @@ mod's hello file and waits for the answer file. Answers carry one JSON string; t
   tf3ctl.py road --from 2564,2400,110 --to 2636,2400,110 --snap 1 \
             --bridge hummer_pier_spike::/infrastructure/bridge/hps_pillarless.bridge [--dry-run --engine-check]
             # the piece as a bridge of that type (edge type BRIDGE); ends in the air by their z (or a node there)
+  tf3ctl.py road --from 0,500 --to 0,700 --edge-decoration alley:left [--edge-decoration barrier_a:right]
+            # the piece's edge decorations (trees: alley, from 1940): left, right or both (no side: both); none: an
+            # empty list. [guess] which side is left, and the engine taking them, not checked in a game yet
   tf3ctl.py road --batch pieces.json [--dry-run [--engine-check]] [--ignore-errors] [--remove-fields]
             # several pieces in one proposal, judged and built together (at most 16): a JSON list, each piece with
-            # road's values (from, to, type, bridge, snap, tangent-from, tangent-to, align-to-edge, align-edge) and
+            # road's values (from, to, type, bridge, snap, tangent-from, tangent-to, align-to-edge, align-edge,
+            # edge-decoration) and
             # from-node / to-node: an existing node's id, or "@a" for a new node the pieces share
   tf3ctl.py road --from-node 4077 --from 1504.5,-300 --to 1620,-300 [--dry-run]   # the from end at that point,
             # joined to node 4077 (at most 12 m across from it, else refused; the answer shows endOffset). [guess]
@@ -4451,10 +4455,11 @@ def road_inspect_args(ns):
             or ns.engine_check or ns.remove_fields or getattr(ns, "remove_buildings", False) \
             or getattr(ns, "ignore_errors", False) or getattr(ns, "bridge", None) is not None \
             or getattr(ns, "batch", None) is not None or getattr(ns, "collision_detail", False) \
-            or getattr(ns, "from_node", None) is not None or getattr(ns, "to_node", None) is not None:
+            or getattr(ns, "from_node", None) is not None or getattr(ns, "to_node", None) is not None \
+            or getattr(ns, "edge_decoration", None) is not None:
         raise ToolError("--inspect-node takes nothing else (no --from, --to, --from-node, --to-node, --type, --snap, --dry-run, "
-                        "--engine-check, --remove-fields, --remove-buildings, --ignore-errors, --bridge, --batch, "
-                        "--collision-detail)")
+                        "--engine-check, --remove-fields, --remove-buildings, --ignore-errors, --bridge, --edge-decoration, "
+                        "--batch, --collision-detail)")
     if getattr(ns, "tangent_from", None) is not None or getattr(ns, "tangent_to", None) is not None \
             or getattr(ns, "align_to_edge", None) is not None or getattr(ns, "align_edge", None):
         raise ToolError("--inspect-node takes nothing else (no --tangent-from, --tangent-to, --align-to-edge, "
@@ -4529,6 +4534,24 @@ def road_args(ns):
         if not bridge.strip():
             raise ToolError("--bridge is empty")
         args["bridge"] = bridge.strip()
+    decos = getattr(ns, "edge_decoration", None)
+    if decos is not None:
+        # RES[:left|right|both] each, or none alone; the mod reads the sides and looks each up in edgeDecorationRep
+        # (an unknown one refused with the names there: nothing sent)
+        if bridge is not None:
+            raise ToolError("--edge-decoration goes with a plain piece only, not with --bridge")
+        if not decos:
+            raise ToolError("--edge-decoration is empty")
+        out = []
+        for d in decos:
+            if not isinstance(d, str) or not d.strip():
+                raise ToolError("--edge-decoration is empty: give RES[:left|right|both] or none")
+            out.append(d.strip())
+        if len(out) > 1 and any(d.lower() == "none" for d in out):
+            raise ToolError("--edge-decoration none goes alone (no decoration on the piece)")
+        if len(out) > ROAD_EDGE_DECORATIONS_MAX:
+            raise ToolError("--edge-decoration: %d given, at most %d" % (len(out), ROAD_EDGE_DECORATIONS_MAX))
+        args["edgeDecorations"] = out
     if ns.snap is not None:
         if ns.snap != ns.snap or not 0 <= ns.snap <= ROAD_MAX_SNAP:
             raise ToolError("--snap must be 0-%g metres" % ROAD_MAX_SNAP)
@@ -4582,10 +4605,11 @@ def road_args(ns):
 
 ROAD_MAX_SNAP = 20  # the mod's core.ROAD_LIMITS.snap
 ROAD_BATCH_MAX = 16  # the mod's core.ROAD_BATCH_MAX
+ROAD_EDGE_DECORATIONS_MAX = 8  # the mod's core.EDGE_DECORATIONS_MAX
 # a --batch piece's keys as road's flags spell them (and as the mod's args, which are read too) -> the mod's
 ROAD_BATCH_KEYS = {"from": "from", "to": "to", "from-node": "fromNode", "to-node": "toNode", "type": "type",
                    "bridge": "bridge", "snap": "snap", "tangent-from": "tangentFrom", "tangent-to": "tangentTo",
-                   "align-to-edge": "alignToEdge", "align-edge": "alignEdge"}
+                   "align-to-edge": "alignToEdge", "align-edge": "alignEdge", "edge-decoration": "edgeDecorations"}
 ROAD_BATCH_KEYS.update({v: v for v in list(ROAD_BATCH_KEYS.values())})
 
 
@@ -4619,7 +4643,7 @@ def road_batch_piece(el, i):
         key = ROAD_BATCH_KEYS.get(k)
         if key is None:
             raise ToolError(head + "unknown key %r (from, to, from-node, to-node, type, bridge, snap, tangent-from, "
-                            "tangent-to, align-to-edge, align-edge; the whole proposal's --dry-run, --ignore-errors, "
+                            "tangent-to, align-to-edge, align-edge, edge-decoration; the whole proposal's --dry-run, --ignore-errors, "
                             "... go on the command line) (nothing sent)" % (k,))
         if key in piece:
             raise ToolError(head + "%s given twice (nothing sent)" % k)
@@ -4628,7 +4652,7 @@ def road_batch_piece(el, i):
     flags = argparse.Namespace(
         from_=None, to=None, type=None, snap=None, dry_run=False, engine_check=False, remove_fields=False,
         remove_buildings=False, ignore_errors=False, bridge=None, tangent_from=None, tangent_to=None,
-        align_to_edge=None, align_edge=None)
+        align_to_edge=None, align_edge=None, edge_decoration=None)
     def text(key, v):
         if isinstance(v, list) and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v):
             return ",".join(repr(float(x)) for x in v)
@@ -4643,6 +4667,13 @@ def road_batch_piece(el, i):
             if not isinstance(piece[key], str):
                 raise ToolError(head + "%s must be a string (nothing sent)" % key)
             setattr(flags, attr, piece[key])
+    if "edgeDecorations" in piece:
+        v = piece["edgeDecorations"]
+        v = [v] if isinstance(v, str) else v
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise ToolError(head + "edge-decoration must be \"RES[:left|right|both]\", \"none\" or a list of them "
+                            "(nothing sent)")
+        flags.edge_decoration = v
     if "snap" in piece:
         v = piece["snap"]
         if isinstance(v, bool) or not isinstance(v, (int, float)):
@@ -4702,6 +4733,7 @@ def road_batch_args(ns):
                     ("--tangent-to", getattr(ns, "tangent_to", None)),
                     ("--align-to-edge", getattr(ns, "align_to_edge", None)),
                     ("--align-edge", getattr(ns, "align_edge", None) or None),
+                    ("--edge-decoration", getattr(ns, "edge_decoration", None)),
                     ("--inspect-node", getattr(ns, "inspect_node", None))):
         if v is not None:
             raise ToolError("--batch takes the pieces from its file: %s goes in each piece there (nothing sent)" % flag)
@@ -7736,6 +7768,15 @@ def make_parser():
                     "name (concrete: ::/infrastructure/bridge/concrete.bridge). Sent as the piece's edge type BRIDGE "
                     "with the type's id; an unknown type, or one that carries no roads, is refused (nothing sent). "
                     "Give the ends' heights (X,Y,Z) for a piece in the air")
+    rd.add_argument("--edge-decoration", action="append", metavar="RES[:SIDE]", help="an edge decoration on the "
+                    "piece (once per decoration, at most %d): an edge decoration's resName "
+                    "(::/infrastructure/edge_addons/alley.edge: trees), or a base one's file name (alley), then "
+                    ":left, :right or :both (no side: both); none alone: an empty list (no decoration, over the "
+                    "street type's own). Without it the piece is sent as before. Not with --bridge; road only. An "
+                    "unknown one is refused (the names there; nothing sent); one out of its years is sent and said. "
+                    "The answer's edgeDecorations: given, templateDefaults, sent (id, side), built (read back) and "
+                    "asSent. [guess] which side is left (taken as left of from -> to), and the engine taking them, "
+                    "are not checked in a game yet" % ROAD_EDGE_DECORATIONS_MAX)
     rd.add_argument("--snap", type=float, help="an end within this many metres of a node with road pieces joins that "
                     "node (default 5, 0: never); never a node without a junction set-up (BaseNodeConfig; this "
                     "command gives its new nodes one): the next one, else refused")
@@ -7773,7 +7814,7 @@ def make_parser():
     rd.add_argument("--batch", metavar="FILE", help="several pieces in one proposal (one SimpleProposal, judged and "
                     "built together; at most %d): a JSON file with a list of pieces, each an object with road's own "
                     "values by their flags' names (from, to, type, bridge, snap, tangent-from, tangent-to, "
-                    "align-to-edge, align-edge) and from-node / to-node: an existing road node's entity id (joined as "
+                    "align-to-edge, align-edge, edge-decoration: a text or a list of them) and from-node / to-node: an existing road node's entity id (joined as "
                     "it is, no snap), or a name \"@a\" for a new node the pieces share (its point given at one of its "
                     "ends at least, the same at each). --dry-run, --engine-check, --remove-fields, --remove-buildings, "
                     "--ignore-errors and --collision-detail go for the whole proposal, as for one piece; the answer is the one proposal's "

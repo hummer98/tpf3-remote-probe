@@ -1022,6 +1022,31 @@ function M.new(ctx)
 		return d and tonumber(core.field(d, "year")) or nil
 	end
 
+	-- edge decorations (road --edge-decoration). BaseEdge.edgeDecorations is {{integer, boolean}} (engine.d.tl): an
+	-- edgeDecorationRep id (res.d.tl) and a side; which side true is was not read anywhere in the base: true is taken
+	-- for left here (a mod's wall tool labels true "links"), not checked in a game yet; the answer gives the flag
+	-- as sent and read back beside the side so named. A street template's defaults are {{ResName, boolean}}
+	-- (type.d.tl StreetTemplate.defaultEdgeDecorations)
+	local EDGE_DECO_LEFT = true
+	local function decoSide(flag)
+		if flag == EDGE_DECO_LEFT then return "left" end
+		if flag == not EDGE_DECO_LEFT then return "right" end
+		return "unread"
+	end
+	-- a template's default decorations as { { name, flag, side } }, or "unread"
+	local function defaultDecorations(t)
+		local out = {}
+		local ok = pcall(function()
+			local list = core.field(t, "defaultEdgeDecorations")
+			if list == nil then error("none") end
+			for _, d in ipairs(core.toList(list)) do
+				local name, flag = core.at(d, 1), core.at(d, 2)
+				out[#out + 1] = { name = type(name) == "string" and name or tostring(name), flag = flag, side = decoSide(flag) }
+			end
+		end)
+		return ok and core.array(out) or "unread"
+	end
+
 	-- a street template by resName, as plain values (and its lanes as the engine holds them), or nil
 	local function templateInfo(name)
 		local idx = tonumber(try(function() return api.res.streetTemplateRep.find(name) end))
@@ -1034,7 +1059,7 @@ function M.new(ctx)
 		return { name = name, street = rt ~= nil and street ~= nil and rt == street, typeUnread = rt == nil or street == nil,
 			style = core.field(t, "streetStyle"), lanes = core.field(t, "laneConfigs"),
 			availability = { yearFrom = tonumber(core.field(av, "yearFrom")) or 0, yearTo = tonumber(core.field(av, "yearTo")) or 0 },
-			cost = tonumber(core.field(t, "cost")) }
+			cost = tonumber(core.field(t, "cost")), edgeDecorations = defaultDecorations(t) }
 	end
 
 	-- the template to build, or nil and why. given: a resName, or a base road's file name (town_new_small) looked
@@ -1073,6 +1098,42 @@ function M.new(ctx)
 	-- for a road piece: { name, id, carriers, carriesRoad, availability, available }, or nil and why (none of that
 	-- name: with some of the names there; one whose carriers read without ROAD). Read only: nothing is sent here
 	local BRIDGE_NAMES_SHOWN = 12
+	-- an edge decoration by resName, or a base one's file name (alley: ::/infrastructure/edge_addons/alley.edge):
+	-- { name, id, availability, available }, or nil and why (none of that name: with some of the names there).
+	-- Out of its years: said, not refused (as a bridge type's). Read only: nothing is sent here
+	local function edgeDecoration(given, year)
+		local names = { given }
+		if not given:find("::", 1, true) then
+			names[#names + 1] = "::/infrastructure/edge_addons/" .. given:gsub("%.edge$", "") .. ".edge"
+		end
+		local idx, name
+		for _, n in ipairs(names) do
+			local i = tonumber(try(function() return api.res.edgeDecorationRep.find(n) end))
+			if i and i >= 0 then idx, name = i, n; break end
+		end
+		if not idx then
+			local all = try(function() return api.res.edgeDecorationRep.getAll() end)
+			local there = {}
+			pcall(function()
+				for _, n in pairs(all) do if type(n) == "string" then there[#there + 1] = n end end
+			end)
+			table.sort(there)
+			local shown = {}
+			for i = 1, math.min(#there, BRIDGE_NAMES_SHOWN) do shown[i] = there[i] end
+			local list = #there == 0 and "none could be read (edgeDecorationRep.getAll)" or
+				string.format("%s%s (%d in all)", table.concat(shown, ", "), #there > #shown and ", ..." or "", #there)
+			return nil, "no edge decoration " .. given .. " (edgeDecorationRep.find gives -1 for " .. table.concat(names, ", ") ..
+				"); the edge decorations there: " .. list .. ": nothing sent"
+		end
+		local out = { name = name, id = idx }
+		local t = try(function() return api.res.edgeDecorationRep.get(idx) end)
+		local av = t ~= nil and core.field(t, "availability") or nil
+		if av ~= nil then
+			out.availability = { yearFrom = tonumber(core.field(av, "yearFrom")) or 0, yearTo = tonumber(core.field(av, "yearTo")) or 0 }
+			out.available = availableIn(out.availability, year)
+		end
+		return out
+	end
 	local function bridgeType(given, year)
 		local names = { given }
 		if not given:find("::", 1, true) then
@@ -1580,6 +1641,12 @@ function M.new(ctx)
 	local NOTE_BRIDGE = "sent as a bridge piece (BaseEdge type BRIDGE, typeIndex this type's id); not checked in a " ..
 		"game yet whether the engine takes it as one (pillars, abutments, a bridge low over the ground): look at it " ..
 		"(frame, around --kinds street --lanes)"
+	local NOTE_DECO = "edge decorations (BaseEdge.edgeDecorations: an edgeDecorationRep id and a side flag). Not " ..
+		"checked in a game yet: whether the engine takes them in a script's proposal, which side the flag true is " ..
+		"(taken for left of node0 -> node1 here), and whether a piece sent without them gets its template's " ..
+		"defaults (templateDefaults): read built, and look at it (frame)"
+	local NOTE_DECO_YEARS = "a decoration out of its years (available false): whether the engine refuses it in a " ..
+		"script's proposal is not checked in a game yet"
 	local NOTE_CON = "joined to a construction's node (not a frozen one): its junction set-up was remade as a town " ..
 		"node's, its old connections kept and the new piece's lanes joined to the construction's pieces (sidewalks " ..
 		"left to the engine); checked in a game (2026-11-26) at bus terminals' and a road depot's mouths (the engine " ..
@@ -1843,6 +1910,23 @@ function M.new(ctx)
 			end
 			p.out = { from = p.a, to = p.b, template = p.tpl.name, length = p.length, year = year, snap = p.spec.snap,
 				note = NOTE_ROAD, bridge = bridge }
+			-- --edge-decoration: the piece's edgeDecorations set to this list (none: an empty one); without it the
+			-- field is left as the record has it, as before. The template's defaults are said either way
+			local deco = { given = p.spec.edgeDecorations ~= nil, templateDefaults = p.tpl.edgeDecorations, note = NOTE_DECO }
+			if p.spec.edgeDecorations then
+				local sent, list = {}, {}
+				for _, d in ipairs(p.spec.edgeDecorations) do
+					local ed, derr = edgeDecoration(d.res, year)
+					if not ed then return fail(c.id, at(i, "edgeDecorations") .. ": " .. derr) end
+					local flag = d.side == "left" and EDGE_DECO_LEFT or not EDGE_DECO_LEFT
+					list[#list + 1] = { ed.id, flag }
+					sent[#sent + 1] = { name = ed.name, id = ed.id, side = d.side, flag = flag, availability = ed.availability,
+						available = ed.available }
+					if ed.available == false then deco.availabilityNote = NOTE_DECO_YEARS end
+				end
+				p.decos, deco.sent = list, core.array(sent)
+			end
+			p.out.edgeDecorations = deco
 			if p.a.endOffset or p.b.endOffset then p.out.offsetNote = NOTE_OFFSET end
 			p.piece = { entity = p.id, node0 = p.n0.id, node1 = p.n1.id, lanes = lanesOf(p.tpl.lanes) }
 			if p.piece.lanes == nil then return fail(c.id, head(i) .. p.tpl.name .. ": its lanes could not be read: nothing sent") end
@@ -2020,7 +2104,7 @@ function M.new(ctx)
 			end
 		end
 		local edges = {}
-		for _, p in ipairs(P) do
+		for i, p in ipairs(P) do
 			-- (positions: the piece's points, an end beside its node at its own point; node0 / node1 the nodes)
 			local a, b, t0, t1 = posOf(p.a), posOf(p.b), p.t0, p.t1
 			local e = newRecord("SegmentAndEntity")
@@ -2040,6 +2124,13 @@ function M.new(ctx)
 			e.comp.roadTemplate = p.tpl.name
 			if p.tpl.style ~= nil then e.comp.roadStyle = p.tpl.style end
 			if p.tpl.lanes ~= nil then e.comp.laneConfigs = p.tpl.lanes end
+			-- (the whole list set at once, as a mod's wall tool sets it: {{id, side}}; an empty list for none)
+			if p.decos then
+				local okD, derr = pcall(function() e.comp.edgeDecorations = p.decos end)
+				if not okD then
+					return fail(c.id, head(i) .. "edgeDecorations could not be set (" .. tostring(derr) .. "): nothing sent")
+				end
+			end
 			-- the company's (as a player's road): its PlayerOwned, where the type can be made
 			pcall(function()
 				local po = newRecord("PlayerOwned")
@@ -2986,6 +3077,29 @@ function M.new(ctx)
 			end
 			po.bridge.built = { edgeType = t ~= nil and (names[t] or tostring(t)) or "unread", typeIndex = i or "unread",
 				asSent = t ~= nil and names[t] == "BRIDGE" and i == po.bridge.id }
+		end
+		-- the piece's edgeDecorations as built: { id, name, flag, side } each, or "unread"; asSent: the same ids and
+		-- flags as sent (in any order), when they were given
+		if po.edgeDecorations then
+			local built, keys = {}, {}
+			local ok = be ~= nil and pcall(function()
+				local list = core.field(be, "edgeDecorations")
+				if list == nil then error("none") end
+				for _, d in ipairs(core.toList(list)) do
+					local id, flag = tonumber(core.at(d, 1)), core.at(d, 2)
+					local name = id and try(function() return api.res.edgeDecorationRep.getName(id) end)
+					built[#built + 1] = { id = id or "unread", name = type(name) == "string" and name or nil, flag = flag,
+						side = decoSide(flag) }
+					keys[#keys + 1] = tostring(id) .. "/" .. tostring(flag)
+				end
+			end)
+			po.edgeDecorations.built = ok and core.array(built) or "unread"
+			if po.edgeDecorations.sent then
+				local want = {}
+				for _, d in ipairs(po.edgeDecorations.sent) do want[#want + 1] = tostring(d.id) .. "/" .. tostring(d.flag) end
+				table.sort(want); table.sort(keys)
+				po.edgeDecorations.asSent = ok and table.concat(want, ",") == table.concat(keys, ",") or false
+			end
 		end
 	end
 

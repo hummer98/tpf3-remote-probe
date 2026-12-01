@@ -667,6 +667,7 @@ python3 tools/tf3ctl.py road --from 1500,-300 --to 1620,-300 [--type town_new_sm
 python3 tools/tf3ctl.py road --from 1500,-300 --to 1620,-300 --dry-run --engine-check   # エンジンに聞く (ゲームを変える側)
 python3 tools/tf3ctl.py road --from 1500,-300 --to 1620,-260 --align-to-edge from [--align-edge 9010] [--tangent-to 1,0]
 python3 tools/tf3ctl.py road --from 2564,2400,110 --to 2636,2400,110 --snap 1 --bridge concrete [--dry-run --engine-check]
+python3 tools/tf3ctl.py road --from 0,500 --to 0,700 --edge-decoration alley:left [--edge-decoration barrier_a:right]   # 片側に並木
 python3 tools/tf3ctl.py road --from-node 4077 [--from 1504.5,-300] --to 1620,-300 [--dry-run]   # node 4077 につなぐ
 python3 tools/tf3ctl.py road --inspect-node 4077     # 読むだけ: 1つの node について road が読むもの
 python3 tools/tf3ctl.py lights --node 4077 --off [--dry-run]   # 試験用のセーブだけ (tf3ctl が確認します): 交差点の信号を外す
@@ -690,6 +691,25 @@ python3 tools/tf3ctl.py strips --edge 9010           # 読むだけ: 線路が�
   (新しい edge の種類と `typeIndex` の読み返し、`asSent`)。空中の道路は、`--from` / `--to` の z で端の高さを決めるか、
   そこにある道路の node につなぎます (`--snap`、3次元で測る)。`--bridge` が無ければ、これまでどおりふつうの edge
   (`NORMAL`、`typeIndex` -1) です。ゲーム内では未確認 (柱・橋台・地面に近い橋): 絵で見てください。
+- `--edge-decoration RES[:SIDE]` (2026-12-01 に書いた。**ゲーム内では未確認**) は、道路に edge の飾り (道路沿いの並木
+  `alley` など) を付けます。飾り 1 つにつき 1 回、8 個まで。RES は `api.res.edgeDecorationRep` の resName
+  (`::/infrastructure/edge_addons/alley.edge`、MOD のものは `<modId>::/infrastructure/edge_addons/<名前>.edge`) か、
+  バニラの飾りのファイル名 (`alley`・`barrier_a`)。そのあとに `:left`・`:right`・`:both` (書かなければ both)。
+  `none` だけを書くと空の一覧を送ります: 飾り無し。道路の種類が持っている飾り (`town_new_medium_trees` は両側に
+  alley) の代わりになります。それぞれ `{ id, flag }` として道路の `BaseEdge.edgeDecorations` に入れて送ります
+  (`engine.d.tl`: `edgeDecorations : {{integer, boolean}}`。id は `edgeDecorationRep.find`)。both は 2 つ入れます。
+  `--edge-decoration` が無ければ、この欄には触れず、これまでどおりに送ります。`--bridge` とは一緒に使えません
+  (橋の上では調べていない。alley の `incompatibleTags` には `bridge` がある)。道路だけ (`track` には無い)。ゲームが知らない名前は、そこに
+  ある名前を添えて断り、何も送りません (dry-run も)。年の外の飾り (alley は 1940 年から) は送り、そう書きます
+  (`available: false`、`availabilityNote`。断らない)。答えの `edgeDecorations` (いつも付く): `given`、
+  `templateDefaults` (道路の種類の `defaultEdgeDecorations`: `name`・`flag`・`side`、読めなければ `"unread"`)、
+  `sent` (`name`・`id`・`side`・`flag`・`availability`・`available`)、建てたあとは `built` (新しい edge の
+  `edgeDecorations` の読み返し: `id`・`name`・`flag`・`side`。読めなければ `"unread"`) と `asSent`。`note` が
+  未確認の点を書きます。**ゲーム内では未確認** [推測]: `true` がどちら側か (ここでは from の端から to の端を見て左と
+  しています。`built` を読み、絵で見て、並木が逆の側に立っていたら `left` と `right` が逆です)、スクリプトの
+  proposal でエンジンがこの一覧を受け取るか (`asSent: false` なら残っていない)、この欄を送らない道路に道路の種類の
+  飾りが付くか (`--edge-decoration` なしの `built` で分かる)、`requiredTags` (alley は歩道が要る) をエンジンが
+  見て断るか。
 - `--from-node ID` / `--to-node ID` (2026-11-26 に書いた): その端を、既存の道路の node に entity id で
   つなぎます (`road --inspect-node` や `lanes` で分かる id)。そのままつなぎ、snap しません。それだけなら端はその node の
   点です (そのときは `--from` / `--to` を書かなくてよい)。`--from` / `--to` も書くと、node につないだまま、道路の端は
@@ -828,7 +848,7 @@ python3 tools/tf3ctl.py strips --edge 9010           # 読むだけ: 線路が�
   1 つの SimpleProposal に入れ、エンジンにまとめて判定させ、まとめて建てます (1 本ずつ送ると 2 本目だけ断られる形が、
   まとめると通るかもしれない: 4 車線の道路の端から一方通行の道路を 2 本出すとき)。FILE は JSON の配列で、16 本まで。
   それぞれはこの命令の引数の名前で書いた object です (`from`・`to`・`type`・`bridge`・`snap`・`tangent-from`・
-  `tangent-to`・`align-to-edge`・`align-edge`。MOD の名前 `tangentFrom` なども読みます。点は `"x,y[,z]"` か
+  `tangent-to`・`align-to-edge`・`align-edge`・`edge-decoration` (文字列か、その配列)。MOD の名前 `tangentFrom` なども読みます。点は `"x,y[,z]"` か
   `[x, y, z]`)。node を共有するには `from-node` / `to-node` を使います: 既存の道路の node の entity id (そのまま
   つなぐ。snap しない。同じ端に `from` / `to` も書くと、端はその点になり node の脇につながる。12 m まで。上の
   `--from-node` と `--from` と同じ。1 つの node に 1 本はゲームで建った)、または新しい node の名前 `"@a"` (複数の道路で共有する

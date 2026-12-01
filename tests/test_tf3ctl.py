@@ -9883,5 +9883,90 @@ class CrashedDialogTest(unittest.TestCase):
         self.assertLess(took, 3, "a watcher gives up after 3 s")
 
 
+
+class RoadEdgeDecorationTest(unittest.TestCase):
+    """road --edge-decoration RES[:left|right|both] (2026-12-01): a piece's edge decorations (trees: alley), sent as
+    the mod's edgeDecorations list of texts only when given; none alone for an empty list; not with --bridge, not
+    with --inspect-node, in each piece with --batch; track has no such flag. The mod reads the sides and the names."""
+
+    def setUp(self):
+        self.p = tf3ctl.make_parser()
+        self.files = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.files, ignore_errors=True)
+
+    def road(self, *a):
+        return tf3ctl.road_args(self.p.parse_args(["road", "--from", "0,0", "--to", "0,80"] + list(a)))
+
+    def batch(self, pieces, *a):
+        path = os.path.join(self.files, "pieces.json")
+        write(path, json.dumps(pieces))
+        return tf3ctl.road_batch_args(self.p.parse_args(["road", "--batch", path] + list(a)))
+
+    def test_left_right_both_none_sent_as_given(self):
+        for given in (["alley:left"], ["alley:right"], ["alley:both"], ["alley"], ["none"],
+                      ["::/infrastructure/edge_addons/alley.edge:left", "barrier_a:right"]):
+            flags = []
+            for g in given:
+                flags += ["--edge-decoration", " %s " % g]
+            args = self.road(*flags)
+            self.assertEqual(args["edgeDecorations"], given, given)
+            # as the mod reads the command file: a list of texts, in order
+            got = mod_reads(tf3ctl.command_text(9, "road", args))
+            self.assertEqual(got["args"]["edgeDecorations"], given)
+        self.assertEqual(self.road("--edge-decoration=alley:left", "--dry-run"),
+                         {"from": [0.0, 0.0], "to": [0.0, 80.0], "edgeDecorations": ["alley:left"], "dryRun": True})
+        self.assertTrue(tf3ctl.changes_game("road", self.road("--edge-decoration", "alley")))
+        self.assertFalse(tf3ctl.changes_game("road", self.road("--edge-decoration", "alley", "--dry-run")))
+
+    def test_without_it_nothing_changes(self):
+        self.assertEqual(self.road(), {"from": [0.0, 0.0], "to": [0.0, 80.0]})
+        self.assertIsNone(self.p.parse_args(["road", "--from", "0,0", "--to", "0,80"]).edge_decoration)
+
+    def test_bad_values_refused(self):
+        for flags, why in ((["--edge-decoration", " "], "--edge-decoration is empty"),
+                           (["--edge-decoration", "none", "--edge-decoration", "alley"], "none goes alone"),
+                           (["--edge-decoration", "alley", "--bridge", "concrete"], "not with --bridge"),
+                           (sum((["--edge-decoration", "d%d:left" % i] for i in range(9)), []), "9 given, at most 8")):
+            with self.assertRaises(tf3ctl.ToolError) as cm:
+                self.road(*flags)
+            self.assertIn(why, str(cm.exception))
+        with self.assertRaises(tf3ctl.ToolError) as cm:
+            tf3ctl.road_inspect_args(self.p.parse_args(["road", "--inspect-node", "5", "--edge-decoration", "alley"]))
+        self.assertIn("--edge-decoration", str(cm.exception))
+        # track has no such flag
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.p.parse_args(["track", "--from", "0,0", "--to", "1,0", "--type", "simple", "--edge-decoration", "alley"])
+
+    def test_batch_each_piece(self):
+        a = self.batch([{"from": "0,0", "to": "0,80", "to-node": "@a", "edge-decoration": "alley:left"},
+                        {"fromNode": "@a", "to": "0,160", "edgeDecorations": ["alley:right", "barrier_a:left"]},
+                        {"from": "0,160", "to": "0,240", "edge-decoration": ["none"]},
+                        {"from": "0,240", "to": "0,320"}])
+        b = a["batch"]
+        self.assertEqual(b[0]["edgeDecorations"], ["alley:left"])
+        self.assertEqual(b[1]["edgeDecorations"], ["alley:right", "barrier_a:left"])
+        self.assertEqual(b[2]["edgeDecorations"], ["none"])
+        self.assertNotIn("edgeDecorations", b[3])
+        for piece, why in (({"from": "0,0", "to": "1,0", "edge-decoration": 5}, "edge-decoration must be"),
+                           ({"from": "0,0", "to": "1,0", "edge-decoration": ["alley", 5]}, "edge-decoration must be"),
+                           ({"from": "0,0", "to": "1,0", "edge-decoration": "alley", "edgeDecorations": "alley"},
+                            "given twice"),
+                           ({"from": "0,0", "to": "1,0", "edge-decoration": []}, "--edge-decoration is empty"),
+                           ({"from": "0,0", "to": "1,0", "edge-decoration": "alley", "bridge": "concrete"},
+                            "not with --bridge")):
+            with self.assertRaises(tf3ctl.ToolError) as cm:
+                self.batch([piece])
+            self.assertIn(why, str(cm.exception))
+        with self.assertRaises(tf3ctl.ToolError) as cm:
+            self.batch([{"from": "0,0", "to": "1,0"}], "--edge-decoration", "alley")
+        self.assertIn("goes in each piece there", str(cm.exception))
+        # track's batch: an unknown key
+        path = os.path.join(self.files, "track.json")
+        write(path, json.dumps([{"from": "0,0", "to": "10,0", "type": "simple", "edge-decoration": "alley"}]))
+        with self.assertRaises(tf3ctl.ToolError) as cm:
+            tf3ctl.track_batch_args(self.p.parse_args(["track", "--batch", path]))
+        self.assertIn("unknown key 'edge-decoration'", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

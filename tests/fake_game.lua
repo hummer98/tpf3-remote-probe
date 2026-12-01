@@ -2126,8 +2126,8 @@ function M.installBuild(g, spec)
 	api.type.enum.BaseEdgeType = { NORMAL = 0, BRIDGE = 1, TUNNEL = 2 }
 	api.type.NodeAndEntity = { new = function() return { entity = 0, comp = { position = { x = 0, y = 0, z = 0 } } } end }
 	api.type.SegmentAndEntity = { new = function()
-		return { entity = 0, type = -1, comp = { node0 = -1, node1 = -1, type = 0, typeIndex = -1, laneConfigs = {} },
-			streetEdge = {} }
+		return { entity = 0, type = -1, comp = { node0 = -1, node1 = -1, type = 0, typeIndex = -1, laneConfigs = {},
+			edgeDecorations = {} }, streetEdge = {} }
 	end }
 	api.type.PlayerOwned = { new = function() return { player = -1 } end }
 	api.res.streetTemplateRep = {
@@ -2143,8 +2143,40 @@ function M.installBuild(g, spec)
 				-- (a track's: the base tracks' 5 m and 55 m, standard.lua; spec.streets[name].trackDistance /
 				-- minCurveRadius set them, noTrackDistance leaves it out)
 				trackDistance = s.roadType == "TRACK" and not s.noTrackDistance and (s.trackDistance or 5) or nil,
-				minCurveRadiusBuild = s.roadType == "TRACK" and (s.minCurveRadius or 55) or nil }
+				minCurveRadiusBuild = s.roadType == "TRACK" and (s.minCurveRadius or 55) or nil,
+				-- (spec.streets[name].decorations: { { resName, flag } } as StreetTemplate.defaultEdgeDecorations;
+				-- noDecorations: the field not there)
+				defaultEdgeDecorations = not s.noDecorations and copy(s.decorations or {}) or nil }
 		end,
+	}
+	-- edge decorations (road --edge-decoration): spec.edgeDecos = { [resName] = { yearFrom, yearTo } }; by default
+	-- the base's alley (from 1940, edge_addons/alley.edge.lua), its old one and a noise barrier. Ids from 50, so that
+	-- one is never taken for a bridge's or a tunnel's. getAll gives { [id] = name } as the game's (res.d.tl
+	-- ResTypeRep). A street proposal's piece whose edgeDecorations name an id the rep does not know, or an entry
+	-- that is no { id, boolean }, is an assertion (a guess at what the engine asserts)
+	local edgeDecos = spec.edgeDecos or {
+		["::/infrastructure/edge_addons/alley.edge"] = { yearFrom = 1940 },
+		["::/infrastructure/edge_addons/alley_old.edge"] = { yearTo = 1940 },
+		["::/infrastructure/edge_addons/barrier_a.edge"] = {},
+	}
+	local decoNames = {}
+	for name in pairs(edgeDecos) do decoNames[#decoNames + 1] = name end
+	table.sort(decoNames)
+	g.decoNames = decoNames
+	api.res.edgeDecorationRep = {
+		find = function(name) for i, n in ipairs(decoNames) do if n == name then return 49 + i end end return -1 end,
+		get = function(idx)
+			local name = decoNames[idx - 49]
+			if not name then crash("edgeDecorationRep.get(" .. tostring(idx) .. ")") end
+			local d = edgeDecos[name]
+			return { availability = { yearFrom = d.yearFrom or 0, yearTo = d.yearTo or 0 } }
+		end,
+		getName = function(idx)
+			local name = decoNames[idx - 49]
+			if not name then crash("edgeDecorationRep.getName(" .. tostring(idx) .. ")") end
+			return name
+		end,
+		getAll = function() local out = {} for i, n in ipairs(decoNames) do out[49 + i] = n end return out end,
 	}
 	-- bridge types (road --bridge): spec.bridges = { [resName] = { carriers = { "ROAD", ... }, yearFrom, yearTo,
 	-- noCarriers (none to read) } }; by default the base's concrete (rail and road) and a rail-only one, and the pier
@@ -2538,6 +2570,15 @@ function M.installBuild(g, spec)
 			else
 				crash("street proposal: edge type " .. tostring(c.type))
 			end
+			-- the piece's edge decorations: each { id the rep knows, a boolean }
+			if c.edgeDecorations ~= nil then
+				if type(c.edgeDecorations) ~= "table" then crash("street proposal: edgeDecorations " .. tostring(c.edgeDecorations)) end
+				for _, d in ipairs(c.edgeDecorations) do
+					if type(d) ~= "table" or not decoNames[(tonumber(d[1]) or -1) - 49] or type(d[2]) ~= "boolean" then
+						crash("street proposal: edge decoration " .. tostring(type(d) == "table" and d[1] or d))
+					end
+				end
+			end
 			-- a tangent not finite or of length 0 (the curve has no way there): taken for an assertion (a guess; the
 			-- engine's own check is not known). The tests' hand-made pieces send none
 			for _, k in ipairs({ "tangent0", "tangent1" }) do
@@ -2871,7 +2912,17 @@ function M.installBuild(g, spec)
 			g.edges[g.nextEntity] = { node0 = idOf[c.node0] or c.node0, node1 = idOf[c.node1] or c.node1,
 				roadTemplate = c.roadTemplate, roadType = c.roadType == 1 and "TRACK" or "STREET", player = e.playerOwned and e.playerOwned.player,
 				laneConfigs = copy(c.laneConfigs), tangent0 = copy(c.tangent0), tangent1 = copy(c.tangent1),
-				distance = c.distance }
+				distance = c.distance, edgeDecorations = copy(c.edgeDecorations) }
+			-- (spec.decoDefaultsApplied: a piece sent with none gets its template's defaults, one way the engine may
+			-- do it; spec.decoDropped: the engine keeps none of them, another)
+			if spec.decoDefaultsApplied and #(c.edgeDecorations or {}) == 0 and streets[c.roadTemplate] then
+				local list = {}
+				for _, d in ipairs(streets[c.roadTemplate].decorations or {}) do
+					list[#list + 1] = { api.res.edgeDecorationRep.find(d[1]), d[2] }
+				end
+				g.edges[g.nextEntity].edgeDecorations = list
+			end
+			if spec.decoDropped then g.edges[g.nextEntity].edgeDecorations = {} end
 			-- (a piece laid again keeps its objects; its stops now name it; its street data's tram track)
 			if c.objects and #c.objects > 0 then
 				g.edges[g.nextEntity].objects = copy(c.objects)
@@ -3027,6 +3078,7 @@ function M.installBuild(g, spec)
 			be.laneConfigs = be.laneConfigs or townLanes()
 			be.roadType = (not spec.edgeRoadTypeUnread) and api.type.enum.RoadType[g.edges[e].roadType or "STREET"] or nil
 			be.objects = be.objects or {}
+			be.edgeDecorations = (not spec.edgeDecosUnread) and (be.edgeDecorations or {}) or nil
 			be.tram, be.player = nil, nil
 			-- (BaseEdge.clone, engine.d.tl: every field; the fake's pieces name no positions, so the clone puts them
 			-- at its nodes, as the engine's own pieces have them)

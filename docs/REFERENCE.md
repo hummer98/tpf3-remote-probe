@@ -716,6 +716,7 @@ python3 tools/tf3ctl.py road --from 1500,-300 --to 1620,-300 [--type town_new_sm
 python3 tools/tf3ctl.py road --from 1500,-300 --to 1620,-300 --dry-run --engine-check   # asks the engine (changes the game)
 python3 tools/tf3ctl.py road --from 1500,-300 --to 1620,-260 --align-to-edge from [--align-edge 9010] [--tangent-to 1,0]
 python3 tools/tf3ctl.py road --from 2564,2400,110 --to 2636,2400,110 --snap 1 --bridge concrete [--dry-run --engine-check]
+python3 tools/tf3ctl.py road --from 0,500 --to 0,700 --edge-decoration alley:left [--edge-decoration barrier_a:right]   # trees on one side
 python3 tools/tf3ctl.py road --from-node 4077 [--from 1504.5,-300] --to 1620,-300 [--dry-run]   # join node 4077
 python3 tools/tf3ctl.py road --inspect-node 4077     # read only: what road reads of one node
 python3 tools/tf3ctl.py lights --node 4077 --off [--dry-run]   # test saves only (checked): a junction's light off
@@ -741,6 +742,26 @@ python3 tools/tf3ctl.py strips --edge 9010           # read only: the parallel s
   air takes its ends' heights from `--from` / `--to` (x,y,z), or joins a road node there (`--snap`, measured in three
   dimensions). Without `--bridge` the piece is plain (`NORMAL`, `typeIndex` -1), as before. Not checked in a game yet
   (pillars, abutments, a bridge low over the ground): look at it.
+- `--edge-decoration RES[:SIDE]` (written 2026-12-01, **not checked in a game yet**) puts edge decorations on the
+  piece (trees along a road: `alley`), once per decoration, at most 8: an edge decoration's resName as
+  `api.res.edgeDecorationRep` knows it (`::/infrastructure/edge_addons/alley.edge`, a mod's
+  `<modId>::/infrastructure/edge_addons/<name>.edge`), or a base one's file name (`alley`, `barrier_a`), then
+  `:left`, `:right` or `:both` (no side: both). `none` alone sends an empty list: no decoration, over the street
+  type's own (`town_new_medium_trees` has alley on both sides). Each is sent in the piece's
+  `BaseEdge.edgeDecorations` as `{ id, flag }` (`engine.d.tl`: `edgeDecorations : {{integer, boolean}}`; the id from
+  `edgeDecorationRep.find`), both sides as two entries. Without `--edge-decoration` the field is not set: the piece
+  is sent as before. Not with `--bridge` (not looked at on a bridge; alley's `incompatibleTags` include `bridge`); road only (not
+  `track`). A name the game does not know is refused with the names there; nothing is sent (dry runs too). One out
+  of its years (alley: from 1940) is sent and said (`available: false`, `availabilityNote`), not refused. The
+  answer's `edgeDecorations` (always there): `given`, `templateDefaults` (the street type's
+  `defaultEdgeDecorations`: `name`, `flag`, `side`, or `"unread"`), `sent` (`name`, `id`, `side`, `flag`,
+  `availability`, `available`), and after a build `built` (the new piece's `edgeDecorations` read back: `id`,
+  `name`, `flag`, `side`; `"unread"` when they do not read) and `asSent`; `note` says what is not checked.
+  **Not checked in a game yet** [guess]: which side `true` is (taken here as left, looking from the from end to the
+  to end; read `built` and look at the piece, and if the trees stand on the other side, `left` and `right` are the
+  other way round); whether the engine takes the list from a script's proposal at all (`asSent: false` says it did
+  not keep it); whether a piece sent without the field gets its street type's defaults (`built` without
+  `--edge-decoration` tells); whether `requiredTags` (alley wants a sidewalk) are checked or refused by the engine.
 - `--from-node ID` / `--to-node ID` (written 2026-11-26): join that end to an existing road node by its entity id
   (as `road --inspect-node` and `lanes` give them), as it is, never a snap; alone, the end is the node's own point
   (`--from` / `--to` may then be left out). With `--from` / `--to` as well, the piece's end is that point while it
@@ -898,7 +919,8 @@ autosave loaded again saves under any name.
   go in one SimpleProposal, so the engine judges and builds them together (one piece sent after another may be
   refused where the two together are not: two one-way roads out of one end of a four-lane street). FILE is a JSON
   list of at most 16 pieces; each is an object with this command's own values by their flags' names (`from`, `to`,
-  `type`, `bridge`, `snap`, `tangent-from`, `tangent-to`, `align-to-edge`, `align-edge`; the mod's names
+  `type`, `bridge`, `snap`, `tangent-from`, `tangent-to`, `align-to-edge`, `align-edge`, `edge-decoration` (a text
+  or a list of them); the mod's names
   `tangentFrom`, ... are read too; points as `"x,y[,z]"` or `[x, y, z]`) and, for sharing a node, `from-node` /
   `to-node`: an existing road node's entity id (joined as it is, no snap; with `from` / `to` at the same end as well, the end sits at that point beside the
   node, within 12 m, as `--from-node` with `--from` above: one such end per node was built in a game), or a

@@ -13163,5 +13163,8 @@ dofile(root .. "/tests/run_modext.lua")({ test = test, eq = eq, truthy = truthy,
 dofile(root .. "/tests/run_eval.lua")({ test = test, eq = eq, truthy = truthy, fake = fake, core = core, root = root,
 	send = send, frames = frames, final = final, FIRST = FIRST, vehicleGame = vehicleGame })
 
+dofile(root .. "/tests/run_edge_deco.lua")({ test = test, eq = eq, truthy = truthy, core = core,
+	roadWorld = roadWorld, roadRun = roadRun })
+
 print(string.format("\n%d passed, %d failed", passes, failures))
 RP_TEST_FAILURES = failures -- the outer run (top of this file) cleans up and exits with it
