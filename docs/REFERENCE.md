@@ -444,6 +444,7 @@ python3 tools/tf3ctl.py models [--grep trillium] [--carrier water] [--limit 200]
 python3 tools/tf3ctl.py models --mu [shinkansen]   # read only: the multiple units (.mu.lua) and the names buy takes
 python3 tools/tf3ctl.py buy --model bus_1900 --depot 301 [--line 21] [--count 2] [--via gui|cmd]
 python3 tools/tf3ctl.py buy --model shinkansen_0s.mu.lua --depot 302 [--line 21] [--count 2]   # a multiple unit
+python3 tools/tf3ctl.py buy --parts 4240,4396,4396,4396 --depot 302 [--line 21] [--count 2]   # a train of parts, in order
 python3 tools/tf3ctl.py duplicate --vehicle 601 [--depot D] [--line L]
 python3 tools/tf3ctl.py replace --vehicle 601 --model bus_1920
 python3 tools/tf3ctl.py sell --vehicle 601
@@ -2440,8 +2441,28 @@ mod's code, and was checked against no running copy of it.
   `forward`); `storeParts` and `storePriceTotal` cover every car; `sentParts` and `vehicles[].parts` mark any
   turned-round part with `reversed: true` (for any vehicle, not only a multiple unit), and each vehicle bought this
   way carries the engine's `vehicleGroups` and `muFileNames`. A file name (the folder left out) that equals the
-  query wins over names that only contain it. A train of single models put together by hand (a locomotive and its coaches) is not offered.
+  query wins over names that only contain it. A train of single models put together by hand is `--parts` (below).
   Not checked in game yet.
+- Trains of parts: `buy --parts A,B,C,...` (instead of `--model`; one of the two is required, not both) buys one
+  vehicle made of the given parts in the order given, e.g. a locomotive and three wagons
+  (`--parts 4240,4396,4396,4396`). Each element is a model id or a name `--model` takes (the whole file name, or a
+  unique part of it); spaces around an element are dropped. It is sent as the store's cart sends single models
+  [ソース `vehicle_store_window.tl`, build 40444]: every part forward, `vehicleGroups = { 1, 1, ... }`,
+  `muFileNames = { "", "", ... }`, through the same `HandleVehicleChanges` (purchaseTime as the store's). The order is
+  kept as given (the locomotive is not moved to the front). Refused before sending (exit 1, nothing bought): an
+  empty `--parts` or an empty element, more than 100 parts, a `.mu.lua` element (buy a multiple unit with
+  `--model`), a part that matches no model or more than one (`part N: ...`), a part that is no vehicle model, and,
+  with two or more parts: a carrier that cannot be read, a part that is not RAIL or TRAM (the store's
+  `acceptsMultiVehicle` takes only those), parts of different carriers, and no part with an engine of power > 0
+  (the store greys out Buy for such a train, "Vehicles Are Not Valid") [ソース]. The recipe checks the same again
+  before it sends. A single part is bought like `--model`. Via gui only: `--via cmd` with `--parts` is refused
+  (tf3ctl refuses it before sending too). `--depot`, `--line` and `--count` work as for `--model`. The answer has
+  `parts` (per part: `query`, `modelId`, `fileName`, `carrier`) and, per vehicle, the engine's `vehicleGroups`
+  and `muFileNames`; `storeParts`, `storePriceTotal`, `vehicleIds` and `vehicles[].parts` (`modelId`,
+  `purchaseTime`) are as for any buy. Not checked in game yet [推測]: whether the engine takes this config from
+  outside the store, that purchaseTime is stamped, the metadata fields read for carrier and power
+  (`transportVehicle.carrier`, `landVehicle.engines[].power`), and what a train the engine refuses does. The test
+  engine treats mixed carriers as a crash, the worse case [推測].
 - `buy` needs `--depot` (the store only picks a depot when opened from one); count 1-20; with `--line` the first
   stop is stop 0. `duplicate` copies the config with parts at `purchaseTime` 0 and maintenance 1, as the base
   clone does; depot and line default to `findBestLineAndDepotForVehicle`.

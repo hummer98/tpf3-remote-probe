@@ -414,6 +414,7 @@ python3 tools/tf3ctl.py models [--grep trillium] [--carrier water] [--limit 200]
 python3 tools/tf3ctl.py models --mu [shinkansen]   # 読むだけ: 編成 (.mu.lua) の一覧と buy に渡す名前
 python3 tools/tf3ctl.py buy --model bus_1900 --depot 301 [--line 21] [--count 2] [--via gui|cmd]
 python3 tools/tf3ctl.py buy --model shinkansen_0s.mu.lua --depot 302 [--line 21] [--count 2]   # 編成 (multiple unit)
+python3 tools/tf3ctl.py buy --parts 4240,4396,4396,4396 --depot 302 [--line 21] [--count 2]   # 部品を順に並べた列車
 python3 tools/tf3ctl.py duplicate --vehicle 601 [--depot D] [--line L]
 python3 tools/tf3ctl.py replace --vehicle 601 --model bus_1920
 python3 tools/tf3ctl.py sell --vehicle 601
@@ -2133,7 +2134,24 @@ python3 -m unittest discover -s tests -p 'test_*.py'   # tf3ctl.py: 偽のゲー
   受けません。返事には `multipleUnit` (`id`・`fileName`・`name`・車両ごとの `modelId`・`name`・`forward` の `parts`)
   が付き、`storeParts` と `storePriceTotal` は全車両の分、`sentParts` と `vehicles[].parts` は向きが逆の部品に
   `reversed: true` を付けます (編成に限らず、どの車両でも)。編成で買った車両には、エンジンが持つ `vehicleGroups` と
-  `muFileNames` も付きます。フォルダを除いたファイル名が問い合わせと等しいものは、名前に含むだけのものより優先します。単独のモデルを手で並べた列車 (機関車と客車) は作れません。ゲーム内では未確認です。
+  `muFileNames` も付きます。フォルダを除いたファイル名が問い合わせと等しいものは、名前に含むだけのものより優先します。単独のモデルを手で並べた列車は `--parts` (次の項) です。ゲーム内では未確認です。
+- 部品を並べた列車: `buy --parts A,B,C,...` (`--model` の代わり。どちらか 1 つが必須で、両方は不可) は、指定した部品を
+  指定した順に並べた 1 台を買います。例: 機関車と貨車 3 両 (`--parts 4240,4396,4396,4396`)。各要素はモデルの id か、
+  `--model` と同じ名前 (ファイル名の全体か、その一意な一部) です。要素の前後の空白は外します。送り方は、店のカートが
+  単独のモデルを送る形と同じです [ソース `vehicle_store_window.tl`、build 40444]: 全部品が前向き、
+  `vehicleGroups = { 1, 1, ... }`、`muFileNames = { "", "", ... }` で、同じ `HandleVehicleChanges` を通します
+  (purchaseTime は店と同じ)。順は指定のままです (機関車を先頭に並べ替えません)。送る前に断るもの (終了コード 1、
+  何も買わない): 空の `--parts`・空の要素、100 を超える部品、`.mu.lua` の要素 (編成は `--model` で買う)、どのモデルにも
+  当たらない・2 つ以上に当たる部品 (`part N: ...`)、車両でないモデル。2 部品以上のときはさらに、carrier が読めない
+  部品、RAIL でも TRAM でもない部品 (店の `acceptsMultiVehicle` はこの 2 つだけ)、carrier が混ざった列車、出力 > 0 の
+  エンジンを持つ部品が 1 つも無い列車 (店は「Vehicles Are Not Valid」で購入を押せなくする) [ソース]。レシピも送る前に
+  同じ確認をもう一度します。1 部品だけなら `--model` と同じに買います。gui だけで、`--parts` に `--via cmd` は断ります
+  (tf3ctl も送る前に断る)。`--depot`・`--line`・`--count` は `--model` と同じです。返事には `parts` (部品ごとの
+  `query`・`modelId`・`fileName`・`carrier`) と、車両ごとにエンジンが持つ `vehicleGroups`・`muFileNames` が付きます。
+  `storeParts`・`storePriceTotal`・`vehicleIds`・`vehicles[].parts` (`modelId`・`purchaseTime`) はほかの buy と同じです。
+  ゲーム内では未確認です [推測]: 店の外から送ったこの config をエンジンが受けるか、purchaseTime が入るか、carrier と
+  出力に読むメタデータの欄 (`transportVehicle.carrier`・`landVehicle.engines[].power`)、エンジンが断る列車でどうなるか。
+  テスト用のエンジンは、carrier が混ざった列車を落ちる扱い (悪いほうの場合) にしています [推測]。
 - `buy` は `--depot` が必須です (店は車庫から開いたときだけ車庫を決める)。台数は 1-20。`--line` の先頭の停車駅は
   0 番。`duplicate` は本体の複製と同じく config を写し、部品を purchaseTime 0・maintenanceState 1 にします。車庫と
   路線の既定は `findBestLineAndDepotForVehicle`。
