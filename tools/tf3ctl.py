@@ -39,6 +39,8 @@ mod's hello file and waits for the answer file. Answers carry one JSON string; t
   tf3ctl.py models [--grep trillium] [--carrier water]   # vehicle models: store price, running costs, speed, capacity
   tf3ctl.py buy --model bus_1900 --depot 301 [--line 21] [--count 2] [--via gui|cmd]
   tf3ctl.py buy --model shinkansen_0s.mu.lua --depot 302      (a multiple unit: the whole train, via gui)
+  tf3ctl.py buy --parts 4240,4396,4396,4396 --depot 302 [--line 21] [--count 2]
+            # a train of these parts in this order (a locomotive and wagons), as the store's cart; via gui only
   tf3ctl.py models --mu [shinkansen]                          (read only: the multiple units and their names)
   tf3ctl.py duplicate --vehicle 601 | replace --vehicle 601 --model bus_1920 | sell --vehicle 601
             # each answers with via, balance before/after, spent, the model's store price, parts' purchaseTime
@@ -5053,7 +5055,10 @@ VEHICLE_TIMEOUT_SEC = 90  # the mod gives up after 60 s and answers with what it
 def vehicle_args(ns):
     """The vehicle commands' args, from whichever of the options the command has."""
     args = {"via": ns.via}
-    for key in ("model", "depot", "line", "vehicle", "count"):
+    if getattr(ns, "parts", None) is not None and ns.via != "gui":
+        # the mod refuses it too; the cmd way sends purchaseTime 0 (wrong prices)
+        raise ToolError("--parts is bought via gui only")
+    for key in ("model", "parts", "depot", "line", "vehicle", "count"):
         v = getattr(ns, key, None)
         if v is not None:
             args[key] = v
@@ -8033,7 +8038,7 @@ def make_parser():
     to.add_argument("--field", help="the tool's field in that module")
     to.add_argument("--close", action="store_true")
     vehicle_help = {
-        "buy": "buy new vehicles of a model at a depot (the store's way by default)",
+        "buy": "buy new vehicles of a model, or trains of parts, at a depot (the store's way by default)",
         "duplicate": "clone a vehicle (as the line manager's clone button)",
         "replace": "replace a vehicle with another model",
         "sell": "sell a vehicle",
@@ -8042,10 +8047,16 @@ def make_parser():
         vb = sub.add_parser(name, help=helptext)
         if name != "buy":
             vb.add_argument("--vehicle", type=int, required=True)
-        if name in ("buy", "replace"):
-            vb.add_argument("--model", required=True, help="model id, or a unique part of its file name" + (
-                "; a name ending in .mu.lua buys that multiple unit (the whole train its file lists, e.g. "
-                "shinkansen_0s.mu.lua; via gui only)" if name == "buy" else ""))
+        if name == "replace":
+            vb.add_argument("--model", required=True, help="model id, or a unique part of its file name")
+        if name == "buy":
+            what = vb.add_mutually_exclusive_group(required=True)
+            what.add_argument("--model", help="model id, or a unique part of its file name; a name ending in .mu.lua "
+                                              "buys that multiple unit (the whole train its file lists, e.g. "
+                                              "shinkansen_0s.mu.lua; via gui only)")
+            what.add_argument("--parts", help="a train of these parts in this order, A,B,C (each a model id or a "
+                                              "unique part of its file name, e.g. 4240,4396,4396: a locomotive and "
+                                              "two wagons), as the store's cart buys one; via gui only")
         if name in ("buy", "duplicate"):
             vb.add_argument("--depot", type=int, required=(name == "buy"),
                             help="depot entity (the depots command)" + ("" if name == "buy" else

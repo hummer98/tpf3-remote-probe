@@ -1141,6 +1141,15 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual((res["via"], res["sold"], res["spent"]), ("gui", True, -27000))
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             tf3ctl.main(["buy", "--model", "bus_1900"])  # no depot: the probe cannot pick one as the store does
+        # --parts through the mod: a part that matches nothing, and a train the mod will not send, answer an error
+        code, res = self.ctl("buy", "--parts", "bus_1900,no_such_part", "--depot", "301")
+        self.assertEqual(code, 1, res)
+        self.assertIn('part 2: no vehicle model matches "no_such_part"', res["error"])
+        code, res = self.ctl("buy", "--parts", "bus_1900,bus_1900", "--depot", "301")
+        self.assertEqual(code, 1, res)
+        self.assertIn("part 1", res["error"])
+        code, res = self.ctl("vehicles")
+        self.assertEqual((code, res["total"]), (0, 1), "nothing bought")
 
     def test_9u_models(self):
         code, res = self.ctl("models", "--grep", "bus")
@@ -3268,6 +3277,23 @@ class QuitLaunchTest(unittest.TestCase):
         self.assertEqual(tf3ctl.vehicle_args(mu), {"via": "gui", "model": "shinkansen_0s.mu.lua", "depot": 302, "count": 1})
         got = mod_reads(tf3ctl.command_text(9, "buy", tf3ctl.vehicle_args(mu)))
         self.assertEqual(got["args"]["model"], "shinkansen_0s.mu.lua")
+        # a train of parts goes as the text given; the mod splits it (one reader of A,B,C)
+        tr = tf3ctl.make_parser().parse_args(["buy", "--parts", "4240,4396,box_waggon", "--depot", "302", "--line", "21",
+                                              "--count", "2"])
+        self.assertEqual(tf3ctl.vehicle_args(tr), {"via": "gui", "parts": "4240,4396,box_waggon", "depot": 302,
+                                                   "line": 21, "count": 2})
+        got = mod_reads(tf3ctl.command_text(10, "buy", tf3ctl.vehicle_args(tr)))
+        self.assertEqual(got["args"]["parts"], "4240,4396,box_waggon")
+        for argv in (["buy", "--parts", "4240", "--model", "4240", "--depot", "302"],  # one or the other
+                     ["buy", "--depot", "302"],  # neither
+                     ["replace", "--vehicle", "601", "--parts", "4240"]):  # replace takes one model
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                tf3ctl.make_parser().parse_args(argv)
+        cmd = tf3ctl.make_parser().parse_args(["buy", "--parts", "4240,4396", "--depot", "302", "--via", "cmd"])
+        with self.assertRaises(tf3ctl.ToolError):
+            tf3ctl.vehicle_args(cmd)
+        # an empty --parts still goes: the mod says what is wrong with it
+        self.assertEqual(tf3ctl.vehicle_args(tf3ctl.make_parser().parse_args(["buy", "--parts", "", "--depot", "302"]))["parts"], "")
         self.assertTrue({"buy", "duplicate", "replace", "sell", "money"} <= tf3ctl.CHANGES_GAME)
         self.assertEqual(tf3ctl.money_args(ns(set=5, add=None)), {"set": 5})
         self.assertEqual(tf3ctl.money_args(ns(set=None, add=-3)), {"add": -3})
