@@ -1328,7 +1328,7 @@ M.unitWay = unitWay
 M.ROAD_LIMITS = { snap = 20, defaultSnap = 5, minLength = 1, maxLength = 2000 }
 -- the names of test saves, which tools may change freely; every other name is a person's own save. Which names count
 -- is tf3ctl's configuration (the mod cannot read it): tf3ctl sends its rules with the name, as _testSaveRules =
--- { prefixes = { "probe-", ... }, digitFirst = true / false, userSaves = { "aom-ops-hard-2-unlock", ... } } (digitFirst:
+-- { prefixes = { "probe-", ... }, digitFirst = true / false, userSaves = { "ops-hard-2-unlock", ... } } (digitFirst:
 -- one digit first, then no digit, "3-probe"; userSaves: a person's saves that are never test saves, whatever their
 -- names start with, matched whole with ASCII case ignored). Without rules, or with prefixes that are not of that form,
 -- only TEST_SAVE_DEFAULT's prefixes count (the userSaves sent still do). Rules without userSaves (an older tf3ctl's) have none; a userSaves that is not
@@ -2004,7 +2004,7 @@ end
 
 -- stop --remove ID (stopRemove, remote_build.lua B.stopRemove): a road stop (bus or tram stop, a station that is
 -- an edge object of a street) taken off its street, or every stop of a station group. Putting the stops in
--- edgeObjectsToRemove alone is taken by the engine and does nothing (mod-keeper, probe-bhp19-1, 2026-11-29): the
+-- edgeObjectsToRemove alone is taken by the engine and does nothing (probe-bhp19-1, 2026-11-29): the
 -- street piece has to be removed and laid again without them (type.d.tl SimpleStreetProposal: edgesToAdd's edge
 -- object references "must match the content of edgeObjectsToRemove"), so the mod builds that proposal. It changes
 -- the game: test saves only, the same second fence as lightsOff. dryRun: what would go (stops, edge, group), not

@@ -49,7 +49,7 @@ EXCLUDED = {
 }
 # options a scenario cannot give, with why: a file runs unattended, so it gets neither looser checks nor a SIGKILL
 REFUSED_OPTIONS = (
-    ("launch", "coop", True, "--coop starts a shared game (D-20261130-13): every client may change it and its "
+    ("launch", "coop", True, "--coop starts a shared game (since 2026-11-30): every client may change it and its "
                                "launcher quits it only after coop end, so a person starts it beside the user"),
     ("quit", "kill", True, "--kill sends SIGKILL (an unsaved game is lost): quit, or restart --no-kill"),
     ("restart", "no_kill", False, "restart needs --no-kill in a scenario (without it, a game that does not quit "

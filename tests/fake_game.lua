@@ -2305,7 +2305,7 @@ function M.installBuild(g, spec)
 	-- spec.stopLines = { [station] = { { line, stop index } } } (getLineStopsForStation); spec.conStations = { ids }:
 	-- stations of a construction (on no street: getEdgeForEdgeObject -1). The engine's ways, as far as they are
 	-- known or guessed: a piece's BASE_EDGE has clone() (engine.d.tl BaseEdge); edgeObjectsToRemove with no piece
-	-- removed is taken and changes nothing (mod-keeper, probe-bhp19-1, 2026-11-29, in a game); with a piece removed,
+	-- removed is taken and changes nothing (probe-bhp19-1, 2026-11-29, in a game); with a piece removed,
 	-- each of its objects must be either on a piece added (kept) or in edgeObjectsToRemove, and nothing else may be
 	-- named (type.d.tl: edgesToAdd's references "must match the content of edgeObjectsToRemove"; the assertions
 	-- are a guess); a set-up left naming a removed piece is an assertion (a guess). Applied, the removed piece is

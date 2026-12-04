@@ -60,21 +60,21 @@ return function(t)
 
 	test("config: userSaves are never test saves, whatever prefix fits; rules without the list as before", function()
 		local c = freshCore()
-		local rules = { prefixes = { "aom-ops-", "probe-" }, digitFirst = true,
-			userSaves = { "aom-ops-hard-2-unlock", "3-mine.sav", "probe-Keep" } }
+		local rules = { prefixes = { "ops-", "probe-" }, digitFirst = true,
+			userSaves = { "ops-hard-2-unlock", "3-mine.sav", "probe-Keep" } }
 		-- named whole, ASCII case ignored, blanks and .sav off, a path by its file name
-		for _, no in ipairs({ "aom-ops-hard-2-unlock", "AOM-OPS-HARD-2-UNLOCK", " aom-ops-hard-2-unlock.sav ",
-			"/s/aom-ops-hard-2-unlock.sav", "C:\\s\\Aom-Ops-Hard-2-Unlock.sav", "3-mine", "probe-keep" }) do
+		for _, no in ipairs({ "ops-hard-2-unlock", "OPS-HARD-2-UNLOCK", " ops-hard-2-unlock.sav ",
+			"/s/ops-hard-2-unlock.sav", "C:\\s\\Ops-Hard-2-Unlock.sav", "3-mine", "probe-keep" }) do
 			eq(c.isTestSaveName(no, rules), false, no)
 		end
-		for _, yes in ipairs({ "aom-ops-hard-2", "aom-ops-hard-2-unlock-2", "aom-ops-x", "3-probe", "probe-keep-2" }) do
+		for _, yes in ipairs({ "ops-hard-2", "ops-hard-2-unlock-2", "ops-x", "3-probe", "probe-keep-2" }) do
 			truthy(c.isTestSaveName(yes, rules), yes)
 		end
-		eq(c.testSaveOrCoop("aom-ops-hard-2-unlock", rules, nil), false)
-		truthy(c.testSaveOrCoop("aom-ops-hard-2-unlock", rules, "alice"), "coop: tf3ctl keeps the save itself")
+		eq(c.testSaveOrCoop("ops-hard-2-unlock", rules, nil), false)
+		truthy(c.testSaveOrCoop("ops-hard-2-unlock", rules, "alice"), "coop: tf3ctl keeps the save itself")
 		-- an older tf3ctl's rules (no userSaves) and an empty list: the prefixes as before
-		for _, old in ipairs({ { prefixes = { "aom-ops-" } }, { prefixes = { "aom-ops-" }, userSaves = {} } }) do
-			truthy(c.isTestSaveName("aom-ops-hard-2-unlock", old), "no list")
+		for _, old in ipairs({ { prefixes = { "ops-" } }, { prefixes = { "ops-" }, userSaves = {} } }) do
+			truthy(c.isTestSaveName("ops-hard-2-unlock", old), "no list")
 			eq(#c.testSaveRules(old).userSaves, 0)
 		end
 		truthy(c.isTestSaveName("probe-a"), "no rules at all: the default")
@@ -86,9 +86,9 @@ return function(t)
 		end
 		eq(c.isTestSaveName("probe-mine", { userSaves = { "probe-mine" } }), false, "no prefixes: kept out")
 		-- a userSaves that is not names: no save is a test save (which ones it meant to keep is not known)
-		for _, bad in ipairs({ "aom-ops-hard-2-unlock", 5, true, { 5 }, { "" }, { "x", false } }) do
-			for _, name in ipairs({ "aom-ops-x", "probe-a", "3-probe" }) do
-				eq(c.isTestSaveName(name, { prefixes = { "aom-ops-", "probe-" }, digitFirst = true, userSaves = bad }),
+		for _, bad in ipairs({ "ops-hard-2-unlock", 5, true, { 5 }, { "" }, { "x", false } }) do
+			for _, name in ipairs({ "ops-x", "probe-a", "3-probe" }) do
+				eq(c.isTestSaveName(name, { prefixes = { "ops-", "probe-" }, digitFirst = true, userSaves = bad }),
 					false, name)
 			end
 		end
@@ -96,19 +96,19 @@ return function(t)
 
 	test("config: save refuses a userSaves name; other names and rules without the list as before", function()
 		local c = freshCore()
-		local rules = { prefixes = { "aom-ops-" }, userSaves = { "aom-ops-hard-2-unlock" } }
-		for _, no in ipairs({ "aom-ops-hard-2-unlock", "AOM-OPS-Hard-2-Unlock", " aom-ops-hard-2-unlock.sav ",
-			"/s/aom-ops-hard-2-unlock.sav" }) do
+		local rules = { prefixes = { "ops-" }, userSaves = { "ops-hard-2-unlock" } }
+		for _, no in ipairs({ "ops-hard-2-unlock", "OPS-Hard-2-Unlock", " ops-hard-2-unlock.sav ",
+			"/s/ops-hard-2-unlock.sav" }) do
 			local err = c.saveRefusal({ name = no, _testSaveRules = rules })
 			truthy(err and err:find("userSaves"), no)
 		end
-		for _, yes in ipairs({ "aom-ops-hard-2", "aom-ops-hard-2-unlock-2", "probe-x", "my-own" }) do
+		for _, yes in ipairs({ "ops-hard-2", "ops-hard-2-unlock-2", "probe-x", "my-own" }) do
 			eq(c.saveRefusal({ name = yes, _testSaveRules = rules }), nil, yes)
 		end
 		-- an older tf3ctl (no rules, or rules without the list), an empty list: as before
-		eq(c.saveRefusal({ name = "aom-ops-hard-2-unlock" }), nil)
-		eq(c.saveRefusal({ name = "aom-ops-hard-2-unlock", _testSaveRules = { prefixes = { "aom-ops-" } } }), nil)
-		eq(c.saveRefusal({ name = "aom-ops-hard-2-unlock", _testSaveRules = { prefixes = {}, userSaves = {} } }), nil)
+		eq(c.saveRefusal({ name = "ops-hard-2-unlock" }), nil)
+		eq(c.saveRefusal({ name = "ops-hard-2-unlock", _testSaveRules = { prefixes = { "ops-" } } }), nil)
+		eq(c.saveRefusal({ name = "ops-hard-2-unlock", _testSaveRules = { prefixes = {}, userSaves = {} } }), nil)
 		eq(c.saveRefusal(nil), nil)
 		-- a list that is not names: nothing saved (which saves it meant to keep is not known)
 		for _, bad in ipairs({ "x", 5, { 5 }, { "" } }) do
@@ -118,8 +118,8 @@ return function(t)
 
 	test("config: road --ignore-errors, lights --off, running-costs and eval writes refuse a userSaves name", function()
 		local c = freshCore()
-		local rules = { prefixes = { "aom-ops-" }, userSaves = { "aom-ops-hard-2-unlock" } }
-		local user, test = "aom-ops-hard-2-unlock", "aom-ops-x"
+		local rules = { prefixes = { "ops-" }, userSaves = { "ops-hard-2-unlock" } }
+		local user, test = "ops-hard-2-unlock", "ops-x"
 		local ok, err = c.roadRequest({ from = "0,0", to = "30,0", ignoreErrors = true, _testSave = user,
 			_testSaveRules = rules })
 		eq(ok, nil); truthy(err:find("test saves only"), err)

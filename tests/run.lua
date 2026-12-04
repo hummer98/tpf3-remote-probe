@@ -677,15 +677,15 @@ test("save: a userSaves name is refused in the MOD, other names still saved", fu
 	-- the MOD's own check behind tf3ctl's user_save_check: a person's save is never written
 	local g = newGame({ saves = SAVES })
 	frames(g, 2)
-	local rules = '_testSaveRules = { prefixes = { "aom-ops-" }, digitFirst = true, userSaves = { "aom-ops-hard-2-unlock" } }'
-	send(g, 51, "save", '{ name = " AOM-OPS-HARD-2-UNLOCK.sav ", ' .. rules .. ' }')
+	local rules = '_testSaveRules = { prefixes = { "ops-" }, digitFirst = true, userSaves = { "ops-hard-2-unlock" } }'
+	send(g, 51, "save", '{ name = " OPS-HARD-2-UNLOCK.sav ", ' .. rules .. ' }')
 	frames(g, FIRST)
 	eq(#g.saved, 0, "nothing saved")
 	truthy((answerText(g, 51, "error") or ""):find("userSaves"))
-	send(g, 52, "save", '{ name = "aom-ops-hard-2-check", ' .. rules .. ' }')
+	send(g, 52, "save", '{ name = "ops-hard-2-check", ' .. rules .. ' }')
 	frames(g, 80)
 	eq(#g.saved, 1)
-	eq(g.saved[1].name, "aom-ops-hard-2-check")
+	eq(g.saved[1].name, "ops-hard-2-check")
 end)
 
 test("a half-written command file is skipped and retried, not fatal", function()
@@ -11309,7 +11309,7 @@ test("lights --off: no callback in time: the node read again, NO there taken as 
 end)
 
 -- stop --remove (stopRemove, 2026-11-29): a road stop taken off its street. Its stations in edgeObjectsToRemove
--- alone changed nothing in a game (mod-keeper, probe-bhp19-1), so the piece is removed and laid again (its BASE_EDGE
+-- alone changed nothing in a game (probe-bhp19-1), so the piece is removed and laid again (its BASE_EDGE
 -- cloned) without them. A street of two pieces 9600 (9500 -> 9501) and 9601 (9501 -> 9502), joined at 9501; a
 -- two-sided stop on 9600: stations 9700 (left) and 9701 (right) in group 9800; a signal 9702 on 9601
 local function stopWorld(extra)
@@ -11418,7 +11418,7 @@ test("stop --remove: one station of a two-sided stop: it goes, its partner stays
 end)
 
 test("stop --remove: the stops in edgeObjectsToRemove alone change nothing (as in the game); half a proposal crashes", function()
-	-- the fake keeps the measured way: what mod-keeper sent (no piece removed) is taken and nothing goes
+	-- the fake keeps the measured way: what a client sent there (no piece removed) is taken and nothing goes
 	local g = stopWorld()
 	local sp = api.type.SimpleProposal.new()
 	sp.streetProposal.edgeObjectsToRemove = { 9700, 9701 }

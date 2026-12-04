@@ -3415,7 +3415,7 @@ function M.new(ctx)
 	-- stop --remove ID (stopRemove): a road stop (a bus or tram stop: a station that is an edge object of a street,
 	-- STOP_LEFT / STOP_RIGHT in its BASE_EDGE objects, engine.d.tl) taken off its street, or every stop of a station
 	-- group (a two-sided stop is a group of two such stations). Its stations put in edgeObjectsToRemove alone are
-	-- taken by the engine and nothing goes (mod-keeper, probe-bhp19-1, 2026-11-29: stations 28303 / 28366, and their
+	-- taken by the engine and nothing goes (probe-bhp19-1, 2026-11-29: stations 28303 / 28366, and their
 	-- group 31660, stood after it): type.d.tl SimpleStreetProposal says a street is changed by removing it and adding
 	-- it again, and that edgesToAdd's edge object references "must match the content of edgeObjectsToRemove". So the
 	-- piece is removed and laid again as it is (its BASE_EDGE cloned: its lanes, a hand-laid tram track among them,
