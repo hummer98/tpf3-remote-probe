@@ -1,6 +1,6 @@
 {
 	"modId": "hummer_remote_probe",
-	"revision": 10102,
+	"revision": 10200,
 	"severityAdd": "None",
 	"severityRemove": "None",
 	"visible": true,
