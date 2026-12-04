@@ -191,7 +191,7 @@ mod's hello file and waits for the answer file. Answers carry one JSON string; t
             # when that has none, --previous-revision N; the page's name, summary and description are kept unless
             # --update-metadata, which replaces them with modinfo.json's)
   tf3ctl.py modhub publish-clear --yes       # remove that mark, after looking at mod.io
-  tf3ctl.py coop start | coop end           # start: not needed (since 2026-11-30), exit 0 with a note; end shows the
+  tf3ctl.py coop start | coop end           # start: not needed (since 1.2.0), exit 0 with a note; end shows the
             # shared game's change count (and how to go back, as status) and puts it back to 0, other clients' too
 
 The configuration file ($TF3CTL_CONFIG, else $XDG_CONFIG_HOME/tf3ctl/config.json, else ~/.config/tf3ctl/config.json;
@@ -217,7 +217,7 @@ read-only forms the owner check lets go, camera without arguments and --dry-run 
 owner and the game's pid; it goes when tf3ctl sees the game stopped. While the game runs, a command that changes the
 game (save, quit, load, speed, build, ...; also restart's quit and quit --kill) on a game another --owner
 started (its record names that owner and its pid is the running game: the game is occupied) is refused (exit 4,
-nothing sent). Every other running game is shared (since 2026-11-30; see below). Reading commands, --dry-run / --list and camera without arguments always go. Without ownerCheck none of
+nothing sent). Every other running game is shared (since 1.2.0; see below). Reading commands, --dry-run / --list and camera without arguments always go. Without ownerCheck none of
 this is refused (launch / restart with an owner still write the record: road --ignore-errors keeps its force
 mark there). --other-owner-ok sends anyway,
 for a client the others agreed may use that game; the answer (otherOwnerOk) and the game's log line say so.
@@ -231,7 +231,7 @@ launch with an owner waits for the main menu, launching.json beside launched.jso
 configuration file only; status: launching; stale after the launch's timeout plus 60 s). A launch whose tf3ctl
 was killed before the menu: the next call writes launched.json from that mark (its owner and purpose, "adopted").
 
-Shared games (since 2026-11-30): with ownerCheck, a running game no role occupies -- no launch record, a record for
+Shared games (since 1.2.0): with ownerCheck, a running game no role occupies -- no launch record, a record for
 another pid, a record without owner (launch --coop writes one, keeping its --owner as "launchedBy"; every launch
 with an owner writes "launchedBy" too), or one whose
 owner is in humanOwners (a person: e.g. launch --owner <person> before handing the game over) -- is shared by every
@@ -239,7 +239,7 @@ client, with or without --owner, without coop start and without a time limit. Ev
 rules coop had, 2026-11-26: the user's saves are what matters): save goes only to a test save's name (never to
 userSaves or over the loaded save), and with a person's save loaded only with --user-asked; quit, load, newgame and
 restart are the user's, and modhub validate / publish are not sent: exit 4, "refused": "coop" (launch while
-the game runs stops at "already running", exit 2). Two quits go to a shared game (since 2026-11-30; quit only, never
+the game runs stops at "already running", exit 2). Two quits go to a shared game (since 1.2.0; quit only, never
 restart, load or newgame): the client that launched it (launched.json's "launchedBy", written by every launch with
 an owner; under a person's name only while a test save is loaded), and any client while the game is in the main
 menu with no save loaded (the log's state is main_menu with no load or new game since the start, and the newest
@@ -380,7 +380,7 @@ CONFIG_NAME = "config.json"
 CONFIG_DEFAULTS = {
     # --owner and the launch record: game-changing commands go only to the game this --owner started
     "ownerCheck": False,
-    # no effect since 2026-11-30 (still read, so that older files stay readable): coop start / end and
+    # no effect since 1.2.0 (still read, so that older files stay readable): coop start / end and
     # launch --coop only say that a game no role occupies is always shared
     "coop": False,
     # --owner names that are people, not roles (clients): a game launched with one of them (or by nobody through
@@ -1144,24 +1144,24 @@ COOP_USER_ONLY = {"quit", "load", "newgame"}
 # outward, or the main menu's: mod.io uploads and the My Mods page's validator are no game shared with a person
 COOP_NOT_SENT = {"modhubValidate", "modhubPublish"}
 COOP_UNCOUNTED = {"camera", "window", "speed", "save", "calendarSpeedSet"}  # they leave the world as it was
-COOP_GONE_NOTE = "no longer needed: games not occupied by a role are always shared (since 2026-11-30)"
-COOP_GONE_NOTE_JA = "もう要りません。担当が占有していないゲームは、いつでも共有です（2026-11-30 から）"
+COOP_GONE_NOTE = "no longer needed: games not occupied by a role are always shared (since 1.2.0)"
+COOP_GONE_NOTE_JA = "もう要りません。担当が占有していないゲームは、いつでも共有です（1.2.0 から）"
 # coop end still does something (it resets the count, and takes a launch --coop game back), so it does not say it is
 # not needed: it says what it did, and that the count is the game's, not the client's
 COOP_END_NOTE = ("the change count is back to 0 (the game has one count: other clients' changes too); a game "
-                 "no role occupies is always shared (since 2026-11-30)")
+                 "no role occupies is always shared (since 1.2.0)")
 COOP_END_NOTE_JA = ("変更の回数を 0 に戻しました（回数はゲームに 1 つで、ほかの担当の分も 0 に戻ります）。担当が占有していない"
-                    "ゲームは、いつでも共有です（2026-11-30 から）")
+                    "ゲームは、いつでも共有です（1.2.0 から）")
 SHARED_MARK = "shared"  # _coop for the mod when the client has no --owner (the mod takes any non-blank name)
 LOADED_ANCHORS = (b"Application startup", b"Loading game from file", b"Start new game")
 USER_ASKED = False  # set by main from --user-asked (a shared game with a person's save loaded: save, eval --write)
-# launch --coop: the game started shared, and the client that launched it may still quit it (since 2026-11-30), so the
+# launch --coop: the game started shared, and the client that launched it may still quit it (since 1.2.0), so the
 # old "no longer needed" (coop start's) would say less than is true
-LAUNCH_COOP_NOTE = ("the game started shared (since 2026-11-30): every client may use it; the client that launched it "
-                    "(launchedBy) may also quit it (since 2026-11-30)")
-LAUNCH_COOP_NOTE_JA = ("共有のゲームとして起動しました（2026-11-30 から）。どの担当も使えます。起動した担当（launchedBy）は quit も"
-                       "できます（2026-11-30 から）")
-# how quit_game's quit is meant (quit_game sets it): shared_check lets a shared game's quit go (since 2026-11-30) only
+LAUNCH_COOP_NOTE = ("the game started shared (since 1.2.0): every client may use it; the client that launched it "
+                    "(launchedBy) may also quit it (since 1.2.0)")
+LAUNCH_COOP_NOTE_JA = ("共有のゲームとして起動しました（1.2.0 から）。どの担当も使えます。起動した担当（launchedBy）は quit も"
+                       "できます（1.2.0 から）")
+# how quit_game's quit is meant (quit_game sets it): shared_check lets a shared game's quit go (since 1.2.0) only
 # for a plain quit, never for restart's, which then starts a game of its own
 QUIT_HOW = "quit"
 # the way shared_check let the last quit go to a shared game ("launcher", "mainMenu"), for _quit_game's --kill
@@ -1233,7 +1233,7 @@ def running_launch_record(pids):
     counts and its tf3ctl still waits for the main menu, some 15 s before launched.json is written) and the running
     game has no record of its own: a stand-in record for the mark's owner ("launching": true), so that the game
     counts as that owner's from its first moment, as with a written record. Without it the game would look like
-    one a person started from Steam and be shared (since 2026-11-30) for those seconds. A mark whose game (gamePid)
+    one a person started from Steam and be shared (since 1.2.0) for those seconds. A mark whose game (gamePid)
     is not among pids is another game's; a mark of a person's name (humanOwners) gives a shared game, as its record
     would. Never raises."""
     rec, why = read_launched()
@@ -1275,7 +1275,7 @@ def shared_game():
 def loaded_test_save_or_refuse(head, refusal):
     """The loaded save's name when it is a test save's; else refusal(head + why) is raised, nothing sent. A new game
     with no save name yet, or a save not known from the log, is refused too. On a shared game (no role occupies it,
-    since 2026-11-30) these go on to any save (from 2026-11-26 for coop: the person's saves are kept by save's own
+    since 1.2.0) these go on to any save (from 2026-11-26 for coop: the person's saves are kept by save's own
     rule): the loaded save's name then, or "" when it is not known; send names the shared game for the mod (_coop).
     An old coop mark in the record changes nothing."""
     if shared_game():
@@ -1477,7 +1477,7 @@ def forced_save_check(cmd, args):
 
 def running_record(pids):
     """Under launched_lock: the running game's launch record to add a mark or a count to, or a new one without an
-    owner (a game a person started: the shared game's own record, since 2026-11-30) for the running game's pid. Its
+    owner (a game a person started: the shared game's own record, since 1.2.0) for the running game's pid. Its
     pid keeps it to this run of the game: a later launch writes its own, and the record goes once the game is seen
     stopped."""
     rec, _ = read_launched()
@@ -1594,7 +1594,7 @@ def loaded_save():
 
 
 def launcher_of(rec):
-    """Who launched the game of a launch record: "launchedBy" (written since 2026-11-30 for every launch, and by
+    """Who launched the game of a launch record: "launchedBy" (written since 1.2.0 for every launch, and by
     launch --coop before), else its "owner" (records of older tf3ctl versions); None for a game a person started."""
     if not isinstance(rec, dict):
         return None
@@ -1648,7 +1648,7 @@ def menu_came_back(folder):
 
 
 def shared_quit_by():
-    """How a quit may go to the running shared game (since 2026-11-30): "launcher" when this --owner launched it (the
+    """How a quit may go to the running shared game (since 1.2.0): "launcher" when this --owner launched it (the
     record's launchedBy), "mainMenu" when it is in the main menu with no save loaded (menu_no_save), else None: a
     game a person started and loaded a save in keeps its fence. A launcher of a person's name (humanOwners) counts
     only while a test save is loaded: any client can name itself so, and that game is the person's to close.
@@ -1668,14 +1668,14 @@ def shared_quit_by():
 
 
 def shared_check(cmd, args):
-    """For a client on a shared game (no role occupies it, since 2026-11-30): {"shared": ..., "count": bool} when cmd
+    """For a client on a shared game (no role occupies it, since 1.2.0): {"shared": ..., "count": bool} when cmd
     may go (count: it changes a person's game, not a test save's), else CoopRefused. The rules coop had: the person's
     saves and which game runs stay theirs."""
     global LAST_SHARED_QUIT
     args = args or {}
     save = loaded_save()
     test = is_test_save(save)
-    head = ("refused '%s', nothing sent: no role occupies the running game (it is shared, since 2026-11-30), so the "
+    head = ("refused '%s', nothing sent: no role occupies the running game (it is shared, since 1.2.0), so the "
             "user may be playing it, and " % cmd)
     if cmd == "save":
         target = args.get("name")
@@ -1700,7 +1700,7 @@ def shared_check(cmd, args):
     elif cmd in COOP_USER_ONLY:
         what = "restart" if cmd == "quit" and QUIT_HOW == "restart" else cmd
         extra = (" (a quit goes from the client that launched the game, or for a game in the main menu with no save "
-                 "loaded, since 2026-11-30)" if cmd == "quit" else "")
+                 "loaded, since 1.2.0)" if cmd == "quit" else "")
         raise CoopRefused(head + "'%s' is theirs to do (which game runs is the user's)%s: ask the user (a game of "
                           "your own: launch --owner ROLE once this one is quit)" % (what, extra))
     elif cmd in COOP_NOT_SENT:
@@ -1749,7 +1749,7 @@ def check_game_owner(cmd, args=None, pids=None):
     running game, i.e. a client started it through tf3ctl with an --owner that is not one of humanOwners
     (2026-11-23: a script left running after a crash sent save and quit to the game another client had started
     meanwhile). Returns None when it may go (the game is this owner's), or, with --other-owner-ok, a note of whose
-    game it went to. A game no role occupies is shared (since 2026-11-30): shared_check decides for every client, with
+    game it went to. A game no role occupies is shared (since 1.2.0): shared_check decides for every client, with
     or without --owner (--other-owner-ok does not widen it). An old coop mark in the record changes nothing. No game
     process: nothing to protect, and send says where the game is."""
     if not changes_game(cmd, args):
@@ -1804,7 +1804,7 @@ def send(cmd, args=None, timeout=20, final_tag=None, on_progress=None, folder=No
         args.pop(key, None)  # only this function names them
     if isinstance(other, dict) and isinstance(other.get("shared"), dict) \
             and other["shared"].get("quitBy") == "mainMenu":
-        # shared_check let the quit go for a game in the main menu with no save loaded (since 2026-11-30): the mod
+        # shared_check let the quit go for a game in the main menu with no save loaded (since 1.2.0): the mod
         # checks again that no game runs, so a save loaded since then keeps its fence
         args["_menuOnly"] = True
     if menu_came_back(folder):
@@ -2639,7 +2639,7 @@ def write_launched(pid, owner=None, cmd="launch", now=None, purpose=None):
         return dict(gone or {}, written=False, why="no --owner" if not owner else "no game process found")
     path = launched_path()
     # launchedBy: who started it, kept when launch --coop (or coop start) drops the owner; the launcher may quit a
-    # shared game (since 2026-11-30), and a guard outside may read it
+    # shared game (since 1.2.0), and a guard outside may read it
     record = {"v": 1, "owner": owner, "pid": int(pid), "started_at": int(time.time() if now is None else now),
               "cmd": cmd, "purpose": (PURPOSE if purpose is None else purpose) or "", "launchedBy": owner}
     try:
@@ -3171,7 +3171,7 @@ def shared_count(rec):
 
 
 def shared_summary(rec, pids):
-    """status / coop start / coop end: the running game as shared (no role occupies it, since 2026-11-30) in one line
+    """status / coop start / coop end: the running game as shared (no role occupies it, since 1.2.0) in one line
     (text, and textJa for the person), or None when it is not shared (ownerCheck off, another role's game, no game).
     Once clients changed the game, the line also says how to go back, the same in status as in coop end: the rule
     is to pass status's line to the person as it is, and coop end only when the count should go back to 0."""
@@ -3184,8 +3184,8 @@ def shared_summary(rec, pids):
         by = mine.get("launchedBy") if isinstance(mine.get("launchedBy"), str) else mine.get("owner")
     n = shared_count(mine)
     out = {"occupied": False, "launchedBy": by, "changes": n, "save": save, "testSave": is_test_save(save)}
-    text = "shared: no role occupies the running game (since 2026-11-30)"
-    ja = "共有: どの担当も、このゲームを占有していません（2026-11-30 から）"
+    text = "shared: no role occupies the running game (since 1.2.0)"
+    ja = "共有: どの担当も、このゲームを占有していません（1.2.0 から）"
     if n:
         out["modified"] = True
         text += "; clients changed this game %d times: saving keeps the changes" % n
@@ -3206,7 +3206,7 @@ def coop_gone(out, note=COOP_GONE_NOTE, note_ja=COOP_GONE_NOTE_JA, said="coop ")
 
 
 def coop_start():
-    """Harmless since 2026-11-30: a game no role occupies is always shared, so there is no mark to write. Says
+    """Harmless since 1.2.0: a game no role occupies is always shared, so there is no mark to write. Says
     so (exit 0), with the shared game's line when there is one; nothing changes."""
     out = {"ok": True}
     with contextlib.suppress(Exception):
@@ -3282,7 +3282,7 @@ def shared_note():
 
 def unoccupy_launched(launched_by):
     """launch --coop, after its load: the record of the game it started loses its owner and keeps who ran it as
-    "launchedBy", so that no role occupies the game (since 2026-11-30). Returns the path written, else None (a failure
+    "launchedBy", so that no role occupies the game (since 1.2.0). Returns the path written, else None (a failure
     is a warning)."""
     try:
         with launched_lock():
@@ -3321,7 +3321,7 @@ def quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, how="quit", def
     asked = set()
     # the session log: the processes about to be quit are marked first, so that another tf3ctl call that sees them
     # gone while this one still waits writes their end as this quit (how), not as "gone"
-    QUIT_HOW = how  # shared_check: a shared game's quit may go for a plain quit only (since 2026-11-30)
+    QUIT_HOW = how  # shared_check: a shared game's quit may go for a plain quit only (since 1.2.0)
     try:
         res = _quit_game(timeout, kill, force, asked_out=asked, on_asked=lambda p: sessions_mark_ending(p, how))
     except BaseException:
@@ -3378,12 +3378,12 @@ def _quit_game(timeout=QUIT_TIMEOUT_SEC, kill=False, force=False, asked_out=None
     if not kill:
         raise ToolError(f"the game did not quit: {why} (--kill ends it with SIGKILL; an unsaved game is lost)")
     if shared_by:
-        # a shared game (its quit goes since 2026-11-30): SIGKILL would lose what a person may have played since,
+        # a shared game (its quit goes since 1.2.0): SIGKILL would lose what a person may have played since,
         # so only a game still in the main menu with no save loaded, or the launcher's with a test save loaded
         save = loaded_save()
         if menu_refused or not (menu_no_save() or (shared_by == "launcher" and save is not None
                                                      and is_test_save(save))):
-            raise ToolError("the game did not quit (%s), and it is shared (since 2026-11-30): not killed, since it is "
+            raise ToolError("the game did not quit (%s), and it is shared (since 1.2.0): not killed, since it is "
                             "not in the main menu with no save loaded%s; ask the user"
                             % (why, "" if shared_by != "launcher" else " and no test save is loaded"))
     # an upload to mod.io may be under way (the mod refuses a quit while it is Publishing; a mark is there from the
@@ -7981,7 +7981,7 @@ def make_parser():
     wg.add_argument("--grid", metavar="X0,Y0,X1,Y1,STEP", help="points every STEP metres in the box, at most %d; "
                     "rows from Y0 up, each from X0: ~ water, . land, ? not read" % WATER_MAX_POINTS)
     qu = sub.add_parser("quit", help="quit the game (app.quit through the probe); a shared game only from the client "
-                        "that launched it, or while it is in the main menu with no save loaded (since 2026-11-30)")
+                        "that launched it, or while it is in the main menu with no save loaded (since 1.2.0)")
     qu.add_argument("--kill", action="store_true", help="SIGKILL when it does not quit (an unsaved game is lost)")
     qu.add_argument("--timeout", type=float, default=QUIT_TIMEOUT_SEC)
     qu.add_argument("--force", action="store_true", help="kill even if another client used the game recently")
@@ -8014,7 +8014,7 @@ def make_parser():
         if name == "launch":
             st.add_argument("--coop", action="store_true", help="start the game unoccupied (no role owns it, "
                             "the launch record keeps --owner as launchedBy): every client may then use it as shared "
-                            "(since 2026-11-30); this --owner may still quit it; coop end from this --owner "
+                            "(since 1.2.0); this --owner may still quit it; coop end from this --owner "
                             "takes it back")
             st.add_argument("--reason", help="no effect (kept for old scripts)")
             st.add_argument("--minutes", type=int, default=60, help="no effect (kept for old scripts)")
@@ -8414,7 +8414,7 @@ def make_parser():
                    "--ignore-errors in this run of the game, only " + FORCED_SAVE_PREFIX + "* names")
     v.add_argument("--user-asked", action="store_true", help="on a shared game with a person's save loaded: save to a "
                    "new test save's name, only when the user asked for it")
-    cp = sub.add_parser("coop", help="games no role occupies are always shared (since 2026-11-30). start: no longer "
+    cp = sub.add_parser("coop", help="games no role occupies are always shared (since 1.2.0). start: no longer "
                         "needed, harmless, shows the shared game's change count; end: shows it and resets it to 0")
     cps = cp.add_subparsers(dest="coop_action", required=True)
     cst = cps.add_parser("start", help="harmless: prints the note and the shared game's change count")

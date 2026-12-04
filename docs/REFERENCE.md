@@ -2133,7 +2133,7 @@ and `"refused": "owner"`: `launched.json` names another owner, not one of `human
 game (or the command has no `--owner`); or such an owner's launch still waits for the main menu (`launching.json`,
 below), so that no client's command comes in before its record is written.
 
-A game no role occupies is shared (since 2026-11-30; "Shared games" below): no record, or its pid is not the
+A game no role occupies is shared (since 1.2.0; "Shared games" below): no record, or its pid is not the
 running game (a person started it from Steam), a record without owner (`launch --coop`), or one whose owner is one
 of `humanOwners`. Every client may change it, with or without `--owner`, under the shared rules.
 
@@ -2157,7 +2157,7 @@ record; `why`; `owner`), and the game's log line for the command says `(--other-
 running game and its process id. tf3ctl itself reads it before game-changing commands (above), and other tools
 on the same machine may too: a guard that holds back game-changing commands while the game runs can read it and
 still let the owner who started the game quit it (its `launchedBy`; tf3ctl lets that client quit the game even
-when it is shared, since 2026-11-30, but nothing else). A game started by hand from Steam has no record.
+when it is shared, since 1.2.0, but nothing else). A game started by hand from Steam has no record.
 
 - Where: `$XDG_RUNTIME_DIR/tf3ctl/launched.json`, or `/tmp/tf3ctl-<uid>/launched.json` without `XDG_RUNTIME_DIR`.
   The folder is 0700 and the file 0600; it is written to a temporary file in the same folder and renamed over the
@@ -2166,11 +2166,11 @@ when it is shared, since 2026-11-30, but nothing else). A game started by hand f
   "cmd": "launch", "purpose": "<text>", "launchedBy": "<owner>"}` (`cmd` is `launch` for `restart` too;
   `started_at` is when the probe answered; `purpose` is `--purpose`, `""` without it, and `load` / `newgame
   --purpose` replace it while the owner stays; `launchedBy` is the launching `--owner` on every launch since
-  since 2026-11-30, also one of `humanOwners`, and stays when the owner goes: who may quit the game while it is
+  since 1.2.0, also one of `humanOwners`, and stays when the owner goes: who may quit the game while it is
   shared). A record written from a launch stopped midway (below) also has `"adopted": true` (and `launchedBy`, the
   mark's owner). A record of an older tf3ctl has no `launchedBy`: its `owner` stands for it.
 - A game no role occupies: `launch --coop` writes `"owner": null` and keeps `"launchedBy": "<owner>"` (who ran it:
-  that client may quit it, since 2026-11-30; also for logs and `status`). On a shared game the change count is `"sharedChanges": <count>`; a game a person started gets
+  that client may quit it, since 1.2.0; also for logs and `status`). On a shared game the change count is `"sharedChanges": <count>`; a game a person started gets
   a record without `owner` once a client changes it: `{"v": 1, "pid": ..., "started_at": ..., "cmd": "shared",
   "sharedChanges": <count>}`. A reader takes a record without `owner`, or with an owner it knows is a person, as no
   role's game. `coop end` from the `launchedBy` client writes `"owner"` back (the game is that client's again). An old
@@ -2236,7 +2236,7 @@ or `publish`. Nothing is refused without it. It goes into `launched.json` (above
 
 ### Shared games (no role occupies the game)
 
-With `"ownerCheck": true` in the configuration file. Since 2026-11-30 a game no role occupies is shared by every
+With `"ownerCheck": true` in the configuration file. Since 1.2.0 a game no role occupies is shared by every
 client, with or without `--owner`, with no start and no time limit: a game a person started from Steam, a game
 launched with `--coop`, or one launched with an `--owner` listed in `humanOwners` (a person's name: launch with it
 before handing the game over). An `--owner` listed in `humanOwners` has no more rights than any other client, even
@@ -2262,7 +2262,7 @@ or saving over the person's save; only the launcher's `quit` while a test save i
   `modhub validate` / `publish` (main menu only, and not the shared game's business). Exit 4, `"refused": "coop"`
   (the rules are the ones coop had), nothing sent; the message says why. `launch` stops at "already running"
   (exit 2), as on any running game.
-- `quit` goes on a shared game in two cases (since 2026-11-30; `restart`'s quit never, it would start a game of its
+- `quit` goes on a shared game in two cases (since 1.2.0; `restart`'s quit never, it would start a game of its
   own). The answer has `"sharedQuit"`, and the change count is not counted for it.
   - `"launcher"`: the client that launched the game (`--owner` equal to the record's `launchedBy`, or its `owner`
     in an older record; the record's pid the running game, not a launch still under way), also after `launch
@@ -2292,8 +2292,8 @@ or saving over the person's save; only the launcher's `quit` while a test save i
   loads a named save without saving. `coop end` gives the same line, then puts the count back to 0 (the game has
   one count, so other clients' changes go to 0 too).
 - `coop start` and `launch --coop` are kept for old scripts: exit 0 and a note on stderr and in `coopNote` /
-  `coopNoteJa`: "no longer needed (since 2026-11-30)" for `coop start`; for `launch --coop` that the game started
-  shared and that its launcher (`launchedBy`) may also quit it (since 2026-11-30). `--reason` and `--minutes` are taken and do nothing. `coop start`
+  `coopNoteJa`: "no longer needed (since 1.2.0)" for `coop start`; for `launch --coop` that the game started
+  shared and that its launcher (`launchedBy`) may also quit it (since 1.2.0). `--reason` and `--minutes` are taken and do nothing. `coop start`
   changes nothing; `launch --coop` starts the game as above. `coop end` exits 0 with its own note there, that the
   change count is back to 0 (other clients' changes too) and that a game no role occupies is always shared; from
   the client that ran `launch --coop` it also takes that game back (above). An old coop mark in the record
@@ -2335,7 +2335,7 @@ and `status` carries `"config": {"path", "state"}` (`"file"`, or `"none"`: no fi
 |---|---|---|
 | `ownerCheck` | `false` | game-changing commands go only to the game this `--owner` started; a game no role occupies is shared under the shared rules (below) |
 | `humanOwners` | `[]` | `--owner` names that are people, not clients: a game launched with one of them is shared, and such an `--owner` gets only the shared rules |
-| `coop` | `false` | no effect (since 2026-11-30); still read, so an old file stays readable |
+| `coop` | `false` | no effect (since 1.2.0); still read, so an old file stays readable |
 | `testSavePrefixes` | `["probe-"]` | the save names that count as test saves: the checks of `road --ignore-errors`, `lights --off`, `stop --remove`, `running-costs` writes and `eval --write`, where `save` may write on a shared game, which loads may take `--param hummer_remote_probe:gameScript=2`, and which commands on a shared game count as changes to a person's game |
 | `testSaveDigitFirst` | `false` | a name with one digit first (`3-probe`) is a test save too |
 | `userSaves` | `[]` | a person's own saves, named whole (ASCII case ignored, `.sav` optional), that never count as test saves, even when a `testSavePrefixes` entry or the digit rule fits their names (`["ops-hard-2-unlock"]` under `ops-`): every check above takes them as a person's save. tf3ctl sends the list to the mod with the rules, and the mod checks it too (an older tf3ctl sends none: the mod then has none). `save` never writes them, on a shared game or not: a `save` to one of these names, or a `save` with no name while one of them (or a save not known) is loaded, is refused (exit 4, `"refused": "user-save"`, nothing sent; `--other-owner-ok` and `--user-asked` do not change it), and the mod refuses it again |

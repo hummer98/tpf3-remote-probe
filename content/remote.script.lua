@@ -1114,7 +1114,7 @@ end
 -- answered first; the game quits on the next frame, once the answer is on disk
 function handlers.quit(c)
 	-- _menuOnly: the tool let this quit go on a shared game because the game is in the main menu with no save
-	-- (since 2026-11-30); checked again here, where it is sure: only the main-menu copy answers it, and stepMenuGone
+	-- (since 1.2.0); checked again here, where it is sure: only the main-menu copy answers it, and stepMenuGone
 	-- stopped that copy this frame if a game had come
 	if c.args._menuOnly == true and not G.menu then
 		return fail(c.id, "quit refused: it was sent for a game in the main menu with no save loaded, and a game is "

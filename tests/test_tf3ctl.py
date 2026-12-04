@@ -5047,7 +5047,7 @@ class SessionLogTest(unittest.TestCase):
 
     def test_a_young_mark_without_tool_pid_may_still_be_waiting(self):
         self.stopped_launch(tool=None, ago=20)
-        # a launch under way is its owner's (since 2026-11-30): another role is refused, its own owner goes, and
+        # a launch under way is its owner's (since 1.2.0): another role is refused, its own owner goes, and
         # neither writes the record (before: both refused, there was no record yet)
         tf3ctl.OWNER = "bob"
         with self.assertRaises(tf3ctl.OwnerRefused) as cm:
@@ -5082,7 +5082,7 @@ class SessionLogTest(unittest.TestCase):
         tf3ctl.OWNER = "alice"
         with self.assertRaises(tf3ctl.OwnerRefused) as cm:
             self.quiet(tf3ctl.check_game_owner, "quit", {})
-        # no role occupies it, so shared (since 2026-11-30), where quit stays the user's
+        # no role occupies it, so shared (since 1.2.0), where quit stays the user's
         self.assertIsInstance(cm.exception, tf3ctl.CoopRefused)
         self.assertIn("no role occupies the running game", str(cm.exception))
         self.assertFalse(os.path.exists(self.launched))
@@ -5110,7 +5110,7 @@ class SessionLogTest(unittest.TestCase):
         ):
             self.scripted = None
             change()
-            # alice's own launch that still waits is hers (since 2026-11-30), so ask as another role there; the other
+            # alice's own launch that still waits is hers (since 1.2.0), so ask as another role there; the other
             # cases are a shared game, where quit stays the user's (CoopRefused is an OwnerRefused)
             tf3ctl.OWNER = "bob" if name == "its tf3ctl still waits" else "alice"
             with self.assertRaises(tf3ctl.OwnerRefused, msg=name):
@@ -7152,7 +7152,7 @@ class SharedTest(unittest.TestCase):
                 self.assertEqual(code, 0, argv)
                 res = json.loads(out)
                 self.assertEqual((res["coopNote"], res["coopNoteJa"]), (tf3ctl.COOP_GONE_NOTE, tf3ctl.COOP_GONE_NOTE_JA))
-                self.assertIn("no longer needed: games not occupied by a role are always shared (since 2026-11-30)", err)
+                self.assertIn("no longer needed: games not occupied by a role are always shared (since 1.2.0)", err)
         # coop end still resets the count (and takes a launch --coop game back): it says so, not "not needed"
         for owner in (["--owner", "alice"], []):
             code, out, err = self.main(owner + ["coop", "end"])
@@ -7160,7 +7160,7 @@ class SharedTest(unittest.TestCase):
             res = json.loads(out)
             self.assertEqual((res["coopNote"], res["coopNoteJa"]), (tf3ctl.COOP_END_NOTE, tf3ctl.COOP_END_NOTE_JA))
             self.assertIn("note: coop end: the change count is back to 0 (the game has one count: other clients' "
-                          "changes too); a game no role occupies is always shared (since 2026-11-30)", err)
+                          "changes too); a game no role occupies is always shared (since 1.2.0)", err)
             self.assertNotIn("no longer needed", err)
             self.assertTrue(res["coopNote"].startswith("the change count"), "no stderr prefix in the answer")
             self.assertIn("0 に戻しました", res["coopNoteJa"])
@@ -7222,8 +7222,8 @@ class SharedTest(unittest.TestCase):
         self.assertEqual(seen, [None])
         self.assertTrue(out["ok"])
         self.assertEqual((out["coopNote"], out["coopNoteJa"]), (tf3ctl.LAUNCH_COOP_NOTE, tf3ctl.LAUNCH_COOP_NOTE_JA))
-        self.assertIn("note: launch --coop: the game started shared (since 2026-11-30)", err.getvalue())
-        self.assertIn("may also quit it (since 2026-11-30)", err.getvalue())
+        self.assertIn("note: launch --coop: the game started shared (since 1.2.0)", err.getvalue())
+        self.assertIn("may also quit it (since 1.2.0)", err.getvalue())
         self.assertNotIn("no longer needed", err.getvalue())
         self.assertIn("quit", out["coopNoteJa"])
         rec = self.rec()
@@ -7231,7 +7231,7 @@ class SharedTest(unittest.TestCase):
         self.assertEqual((rec["launchedBy"], rec["pid"]), ("alice", 4242))
         self.assertNotIn("coop", rec)
         self.assertIsNone(tf3ctl.read_launched()[0]["owner"])
-        # now shared: also for its launcher, which no longer loads it, but may quit it (since 2026-11-30)
+        # now shared: also for its launcher, which no longer loads it, but may quit it (since 1.2.0)
         self.assertTrue(self.goes("build", {"res": "x"})["count"])
         self.refused("load", {"save": "s"})
         self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher")
@@ -7457,7 +7457,7 @@ class SharedTest(unittest.TestCase):
             self.assertIsNone(seen[0][1], argv)
             self.assertIsNone(tf3ctl.SELF_LAUNCHED_PID, "the mark lasts only for that step")
             # after the launch, the same name is a shared-game client like any other, but for its launcher's
-            # quit (since 2026-11-30)
+            # quit (since 1.2.0)
             self.refused("load", {"save": "aom-eu-1900"})
             self.refused("quit")  # the person's save is loaded: the name is any client's to give
             self.loaded("probe-flat-base")
@@ -7468,7 +7468,7 @@ class SharedTest(unittest.TestCase):
     def test_a_human_owner_name_cannot_quit_load_or_save_over_the_persons_game(self):
         """--owner of a humanOwners name on a record of that name: load, newgame and a save over the loaded save are
         refused as for any shared-game client (before: "own" rights, so any client naming itself so could), and so
-        is its quit while the person's save is loaded; with a test save loaded its quit goes since 2026-11-30
+        is its quit while the person's save is loaded; with a test save loaded its quit goes since 1.2.0
         (the launcher's quit, the name kept as launchedBy); another client's not."""
         use_config(dict(CONFIGURED, humanOwners=["player"]))
         self.record("player")
@@ -7504,7 +7504,7 @@ class SharedTest(unittest.TestCase):
         self.coop_launched()
         tf3ctl.OWNER = "alice"
         self.refused("load", {"save": "aom-eu-1900"})  # before coop end: shared, its launcher too
-        self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher", "but its quit goes (since 2026-11-30)")
+        self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher", "but its quit goes (since 1.2.0)")
         code, out, err = self.main(["--owner", "alice", "coop", "end"])
         self.assertEqual(code, 0)
         res = json.loads(out)
@@ -7539,7 +7539,7 @@ class SharedTest(unittest.TestCase):
             self.refused("quit")
             tf3ctl.OWNER = "alice"
             self.refused("load", {"save": "aom-eu-1900"})
-            self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher", "the launcher's quit (since 2026-11-30)")
+            self.assertEqual(self.goes("quit")["shared"]["quitBy"], "launcher", "the launcher's quit (since 1.2.0)")
         # a person's name as launchedBy takes nothing back either
         use_config(dict(CONFIGURED, humanOwners=["player"]))
         self.coop_launched(by="player")
@@ -7705,7 +7705,7 @@ class _ForceBase(unittest.TestCase):
     """A running test save (pid 4242) launched by alice, with the mod faked (IgnoreErrorsTest, ForcedSaveTest)."""
 
     def share(self):
-        """The running game becomes one no role occupies (since 2026-11-30; before: alice's coop start): its record
+        """The running game becomes one no role occupies (since 1.2.0; before: alice's coop start): its record
         loses its owner."""
         rec, _ = tf3ctl.read_launched()
         rec.pop("owner", None)
@@ -7786,7 +7786,7 @@ class _ForceBase(unittest.TestCase):
 class IgnoreErrorsTest(_ForceBase):
     """road --ignore-errors (2026-11-24): the build sent with the engine's ignoreErrors on, for test saves only;
     refused (nothing sent) on a person's save, a new game with no name or an unknown save (on a shared game,
-    since 2026-11-30, it goes there too), and on any command but road."""
+    since 1.2.0, it goes there too), and on any command but road."""
 
     def test_args_and_help(self):
         self.assertNotIn("ignoreErrors", self.road(), "off unless asked: as before")
@@ -8033,7 +8033,7 @@ class RoadBatchTest(_ForceBase):
         self.assertNotIn("ignoreErrors", self.sent("road", self.batch(self.TWO)), "unforced it goes, as road")
         self.loaded("")
         self.refused("road", self.batch(self.TWO, "--ignore-errors"), "a new game with no save name")
-        # a shared game (since 2026-11-30; before: this owner's coop, 2026-11-26): forced it goes too, also on the
+        # a shared game (since 1.2.0; before: this owner's coop, 2026-11-26): forced it goes too, also on the
         # person's save, and names the client
         self.loaded("aom-eu-1900")
         self.share()
@@ -8230,7 +8230,7 @@ class ForcedSaveTest(_ForceBase):
     def test_the_next_launch_has_no_mark(self):
         self.sent("road", self.road("--ignore-errors"))
         self.save_refused("pics-x")
-        # the same game, the old coop start / end (harmless since 2026-11-30): the mark stays
+        # the same game, the old coop start / end (harmless since 1.2.0): the mark stays
         with contextlib.redirect_stderr(io.StringIO()):
             tf3ctl.coop_start()
             self.assertTrue(self.record()["forced"])
@@ -8252,7 +8252,7 @@ class ForcedSaveTest(_ForceBase):
         tf3ctl.OTHER_OWNER_OK = True
         self.assertEqual(self.sent("save", {"name": "pics-x"})["name"], "pics-x")
         self.assertEqual(tf3ctl.forced_note(), {})
-        # ... a game no role occupies, so shared (since 2026-11-30): a forced build goes on its test save and keeps the
+        # ... a game no role occupies, so shared (since 1.2.0): a forced build goes on its test save and keeps the
         # mark in a record without an owner for that game (before: refused, there was no record to keep it in)
         tf3ctl.OTHER_OWNER_OK = False
         self.sent("road", self.road("--ignore-errors", "--dry-run"))  # a dry run needs no mark
@@ -8411,7 +8411,7 @@ class RunningCostsTest(_ForceBase):
     def test_a_write_goes_on_a_shared_game_refused_on_anothers_and_by_the_owner_check(self):
         args = self.rc("--scale-running", "2")[1]
         self.share()
-        # every client on a shared game (since 2026-11-30; before: the coop client, 2026-11-26): goes, also on the
+        # every client on a shared game (since 1.2.0; before: the coop client, 2026-11-26): goes, also on the
         # person's save, and carries _coop
         self.assertEqual(self.sent("runningCostsSet", args)["_coop"], "alice")
         self.loaded("aom-eu-1900")
@@ -8573,7 +8573,7 @@ class EvalTest(_ForceBase):
         self.refused("evalWrite", {"code": "1", "_testSave": "probe-x"}, "is not a test save's")
 
     def test_write_on_a_shared_game_needs_the_user_asked_on_a_persons_save_only(self):
-        """2026-11-26 (coop then, a shared game since 2026-11-30): any save, but on the person's own save only
+        """2026-11-26 (coop then, a shared game since 1.2.0): any save, but on the person's own save only
         with --user-asked: the code runs with every global and could reach the real save, which a shared game still
         keeps; saving stays the shared rule."""
         self.share()
@@ -8658,7 +8658,7 @@ class LightsTest(_ForceBase):
     def test_goes_on_a_shared_game_refused_on_anothers_and_by_the_owner_check(self):
         args = self.la("--node", "9000", "--off")
         self.share()
-        # every client on a shared game (since 2026-11-30; before: the coop client, 2026-11-26): goes, also on the
+        # every client on a shared game (since 1.2.0; before: the coop client, 2026-11-26): goes, also on the
         # person's save, and carries _coop
         self.loaded("aom-eu-1900")
         a = self.sent("lightsOff", args)
@@ -8757,7 +8757,7 @@ class StopRemoveTest(_ForceBase):
 
     def test_goes_on_a_shared_game_refused_by_the_owner_check(self):
         args = self.sa("--remove", "31660")
-        self.share()  # since 2026-11-30 (before: coop start)
+        self.share()  # since 1.2.0 (before: coop start)
         self.loaded("aom-eu-1900")
         a = self.sent("stopRemove", args)
         self.assertEqual((a["_testSave"], a["_coop"]), ("aom-eu-1900", "alice"))
@@ -9107,7 +9107,7 @@ class FencesTest(_ForceBase):
         return got[0][1], res
 
     def shared(self):
-        """The running game becomes one no role occupies (since 2026-11-30; before: a coop mark of alice's): its record
+        """The running game becomes one no role occupies (since 1.2.0; before: a coop mark of alice's): its record
         loses its owner, so alice shares it as every client does."""
         rec, _ = tf3ctl.read_launched()
         rec.pop("owner", None)
@@ -9171,7 +9171,7 @@ class FencesTest(_ForceBase):
         for cmd, args in (("load", {"save": "probe-x"}), ("newgame", {})):
             self.refused(cmd, args, "is theirs to do")
         self.assertEqual(tf3ctl.check_game_owner("quit", {})["shared"]["quitBy"], "launcher",
-                         "alice launched it: her quit goes (since 2026-11-30)")
+                         "alice launched it: her quit goes (since 1.2.0)")
         tf3ctl.OWNER = "bob"
         self.refused("quit", None, "is theirs to do")
         tf3ctl.OWNER = "alice"
@@ -9322,7 +9322,7 @@ class FencesTest(_ForceBase):
             self.loaded("probe-flat-base")
             self.assertEqual(self.answer("lightsOff", {"node": 5})[0]["_testSaveRules"],
                              {"prefixes": ["probe-"], "digitFirst": False, "userSaves": []})
-            # an old coop mark left on the running game is ignored (since 2026-11-30), and without the owner check
+            # an old coop mark left on the running game is ignored (since 1.2.0), and without the owner check
             # there is no shared game either: as before the file, any client changes it
             self.loaded(self.PERSON)
             self.old_coop_mark()

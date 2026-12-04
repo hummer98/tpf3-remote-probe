@@ -228,7 +228,7 @@ class BrokenScenarioTest(Base):
         self.broken({"steps": [{"cmd": "vehicles --every 5"}]}, "--every needs --count")
 
     def test_coop_kill_and_close_all_refused(self):
-        # a scenario runs unattended: it cannot start a shared game (launch --coop, since 2026-11-30) or SIGKILL the
+        # a scenario runs unattended: it cannot start a shared game (launch --coop, since 1.2.0) or SIGKILL the
         # game; coop start only prints a note since then, so it may run
         self.broken({"steps": [{"cmd": "launch --new --coop --reason x"}]}, "--coop starts a shared game")
         self.broken({"steps": [{"cmd": "quit --kill"}]}, "--kill sends SIGKILL")

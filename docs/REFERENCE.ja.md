@@ -1934,7 +1934,7 @@ python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # すべて
 (またはコマンドに `--owner` が無い)。そういう owner の起動がまだメインメニューを待っている間 (`launching.json`、下) も同じで、記録が書かれる前に
 ほかのクライアントの命令が入ることはありません。
 
-どの担当も占有していないゲームは共有です (2026-11-30 から。下の「共有のゲーム」): 記録が無い、または記録の pid が動いているゲームでない
+どの担当も占有していないゲームは共有です (1.2.0 から。下の「共有のゲーム」): 記録が無い、または記録の pid が動いているゲームでない
 (人が Steam から起動した)、owner の無い記録 (`launch --coop`)、owner が `humanOwners` の名前の記録。どのクライアントも、`--owner` があっても
 無くても、共有の決まりで変えられます。
 
@@ -1952,13 +1952,13 @@ python3 tools/tf3ctl.py eval --write 'CODE' [--gs] [--user-asked]    # すべて
 
 owner (`--owner` か `TF3CTL_OWNER`) を付けた `launch` と `restart` は、動いているゲームを起動した owner と
 そのプロセス ID を小さなファイルに残します。tf3ctl 自身がゲームを変えるコマンドの前に読みます (上)。同じマシンの別のツールも
-読めます (たとえば、ゲームが動いている間ゲームを変えるコマンドを止める見張りが、これを読んで、起動した owner (`launchedBy`) の quit だけは通す。tf3ctl も、共有のゲームでも、そのクライアントの quit だけは通す。2026-11-30 から)。人が Steam から起動したゲームにはありません。
+読めます (たとえば、ゲームが動いている間ゲームを変えるコマンドを止める見張りが、これを読んで、起動した owner (`launchedBy`) の quit だけは通す。tf3ctl も、共有のゲームでも、そのクライアントの quit だけは通す。1.2.0 から)。人が Steam から起動したゲームにはありません。
 
 - 場所: `$XDG_RUNTIME_DIR/tf3ctl/launched.json`。`XDG_RUNTIME_DIR` が無ければ `/tmp/tf3ctl-<uid>/launched.json`。
   フォルダは 0700、ファイルは 0600。同じフォルダの一時ファイルに書いてから置き換えるので、読む側が書きかけを見ることはありません。
 - 形: JSON 1 つ。`{"v": 1, "owner": "<owner>", "pid": <ゲームの pid>, "started_at": <epoch 秒>, "cmd": "launch", "purpose": "<文>", "launchedBy": "<owner>"}`
-  (`restart` でも `cmd` は `launch`。`started_at` は probe が答えた時刻。`purpose` は `--purpose` で、無ければ `""`。`load` / `newgame --purpose` で書き換わり、owner はそのまま。`launchedBy` は 2026-11-30 から、どの起動でも起動した `--owner` (`humanOwners` の名前も) で、owner が外れても残る。共有のゲームを quit できるクライアント)。途中で止まった起動 (下) から書いた記録には `"adopted": true` も付きます (`launchedBy` は印の owner)。古い tf3ctl の記録には `launchedBy` が無く、`owner` がその代わりです。
-- どの担当も占有していないゲーム: `launch --coop` は `"owner": null` にし、`"launchedBy": "<owner>"` (起動したクライアント。そのクライアントは quit できる、2026-11-30 から。ログと `status` にも使う) を残します。共有のゲームでは、変更の回数を `"sharedChanges": <回数>` に数えます。人が起動したゲームでは、クライアントが初めて変えたときに `owner` の無い記録になります: `{"v": 1, "pid": ..., "started_at": ..., "cmd": "shared", "sharedChanges": <回数>}`。読む側は、`owner` の無い記録と、owner が人だと分かっている記録を、どの担当のものでもないゲームとして扱ってください。`launchedBy` のクライアントの `coop end` は `"owner"` を書き戻します (そのクライアントのゲームに戻る)。古い共同作業の印 (`"coop": {...}`、`"coopChanges"`) は無視します。`coop end` が消します。
+  (`restart` でも `cmd` は `launch`。`started_at` は probe が答えた時刻。`purpose` は `--purpose` で、無ければ `""`。`load` / `newgame --purpose` で書き換わり、owner はそのまま。`launchedBy` は 1.2.0 から、どの起動でも起動した `--owner` (`humanOwners` の名前も) で、owner が外れても残る。共有のゲームを quit できるクライアント)。途中で止まった起動 (下) から書いた記録には `"adopted": true` も付きます (`launchedBy` は印の owner)。古い tf3ctl の記録には `launchedBy` が無く、`owner` がその代わりです。
+- どの担当も占有していないゲーム: `launch --coop` は `"owner": null` にし、`"launchedBy": "<owner>"` (起動したクライアント。そのクライアントは quit できる、1.2.0 から。ログと `status` にも使う) を残します。共有のゲームでは、変更の回数を `"sharedChanges": <回数>` に数えます。人が起動したゲームでは、クライアントが初めて変えたときに `owner` の無い記録になります: `{"v": 1, "pid": ..., "started_at": ..., "cmd": "shared", "sharedChanges": <回数>}`。読む側は、`owner` の無い記録と、owner が人だと分かっている記録を、どの担当のものでもないゲームとして扱ってください。`launchedBy` のクライアントの `coop end` は `"owner"` を書き戻します (そのクライアントのゲームに戻る)。古い共同作業の印 (`"coop": {...}`、`"coopChanges"`) は無視します。`coop end` が消します。
 - 書く: `launch` / `restart` で、probe がメインメニューで答えたあと (`--load` / `--new` の前)。pid は動いている
   `TransportFever3` のプロセス (複数あれば一番新しいもの)。owner が無ければ書かず、前のファイルを消します。
 - 消す: ゲームが止まったのを tf3ctl が見たとき。`quit` (`--kill` も、動いていなかったときも)、`restart` の中の quit、
@@ -1981,19 +1981,19 @@ owner (`--owner` か `TF3CTL_OWNER`) を付けた `launch` と `restart` は、�
 
 ### 共有のゲーム (どの担当も占有していないゲーム)
 
-設定ファイルで `"ownerCheck": true` のとき。2026-11-30 から、どの担当も占有していないゲームは、どのクライアントも (`--owner` があっても無くても)、始める手続きも期限も無しに共有で使います: 人が Steam から起動したゲーム、`--coop` を付けて起動したゲーム、`humanOwners` にある `--owner` (人の名前。ゲームを人に渡す前に、それで起動する) で起動したゲーム。`humanOwners` にある `--owner` は、その名前で起動したゲームでも、ほかのクライアントより強い権利を持ちません (どのクライアントもその名前を名乗れるため)。下の共有の決まりのとおり、`load`・人のセーブへの上書きはできません (できるのは、試験用のセーブを読み込んでいる間の、起動したクライアントとしての `quit` だけ。下)。クライアントが自分の `--owner` で起動したゲームは、これまでどおりそのクライアントのもので (上)、その起動の途中も同じです。
+設定ファイルで `"ownerCheck": true` のとき。1.2.0 から、どの担当も占有していないゲームは、どのクライアントも (`--owner` があっても無くても)、始める手続きも期限も無しに共有で使います: 人が Steam から起動したゲーム、`--coop` を付けて起動したゲーム、`humanOwners` にある `--owner` (人の名前。ゲームを人に渡す前に、それで起動する) で起動したゲーム。`humanOwners` にある `--owner` は、その名前で起動したゲームでも、ほかのクライアントより強い権利を持ちません (どのクライアントもその名前を名乗れるため)。下の共有の決まりのとおり、`load`・人のセーブへの上書きはできません (できるのは、試験用のセーブを読み込んでいる間の、起動したクライアントとしての `quit` だけ。下)。クライアントが自分の `--owner` で起動したゲームは、これまでどおりそのクライアントのもので (上)、その起動の途中も同じです。
 
 - どのクライアントも、下の少しを除く全部の命令を送れます: 読む命令、`camera`、`window` (`--close-all` も)、`event`、`build`、`road`、`tool`、`buy`、`line`、`terrain`、`town`、`speed`、`run`、`pause`、`calendar-speed`、ほかの MOD の命令 (`mod`。`modChange` で送るもの) など。`--user-asked` は要りません。試験用のセーブ向けの命令 (`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み・`eval --write`) も、ユーザーのセーブで通ります (`eval --write` は `--user-asked` を付けたときだけ。`eval` の節): tf3ctl が `_coop` (クライアントの `--owner`、無ければ `shared`) を送り、MOD はそれを試験用のセーブの名前の代わりに受けます。MOD は空白でない `_coop` をそのまま信じます (起動の記録を読めないため): tf3ctl は手で書いた `_coop` を捨て、自分の検査を通ったときだけ付け直すので、検査は tf3ctl の側です。ゲームスクリプトの側の形 (`running-costs --where script`、`eval --gs`) は、これまでどおり試験用のセーブだけです: probe の設定 `gameScript` が要り、`launch` / `load` はそれを試験用のセーブにしか付けないため。MOD の命令 (や `event`) が何をするかはその MOD 次第です: 下の拒否は tf3ctl 自身の命令のもので、保存する MOD の命令は含みません。
 - `save` は試験用のセーブの名前 (`testSavePrefixes`。`testSaveDigitFirst` なら数字 1 文字で始まる `3-probe` も。`userSaves` の名前は除く) にだけ。ほかの名前には、`--user-asked` でも書きません。人のセーブ (その形でない名前、新しいゲーム、分からない) を読み込んでいるときは、新しい試験用の名前への保存にも `--user-asked` が要ります。
 - ユーザーがするもので断ります: `quit` (`--kill` も。下の 2 つを除く)、`load`、`newgame`、`restart`。ほかに `modhub validate` / `publish` (メインメニューだけのもので、共有のゲームの用ではない)。終了コード 4、`"refused": "coop"` (決まりは共同作業のときのもの)、何も送りません。文に理由が出ます。`launch` は、動いているどのゲームでもと同じく「already running」で止まります (終了コード 2)。
-- 共有のゲームでも `quit` が通るのは次の 2 つです (2026-11-30 から。`restart` の中の quit は通さない。自分のゲームを起動してしまうため)。答えに `"sharedQuit"` が付き、変更の回数には数えません。
+- 共有のゲームでも `quit` が通るのは次の 2 つです (1.2.0 から。`restart` の中の quit は通さない。自分のゲームを起動してしまうため)。答えに `"sharedQuit"` が付き、変更の回数には数えません。
   - `"launcher"`: ゲームを起動したクライアント (`--owner` が記録の `launchedBy`、古い記録では `owner` と同じ。記録の pid が動いているゲームで、起動の途中でない)。`launch --coop` のあとも通ります。`humanOwners` の名前のときは、試験用のセーブを読み込んでいる間だけ (その名前はだれでも名乗れるので、人のセーブを読み込んだゲームを閉じるのはその人)。通るのは quit だけで、`load`・`newgame`・人のセーブへの上書きは断ったままです。
   - `"mainMenu"`: どのクライアントも (`--owner` が無くても)、ゲームがセーブを読み込んでいないメインメニューにいると確かなとき: ログがそう言う (`Main menu is ready` があり、起動のあと、またはゲームが断ったロードからメニューが戻ったあとに `Loading game from file` / `Start new game` が無い)、いちばん新しい hello がこの回のメニューの probe、ゲームのプロセスが見える。それ以外 (セーブか新しいゲームを読み込んでいる、セーブからメニューに戻った、起動の途中、ログが無い、メニューの hello が無い、プロセスが無い) は断ります。tf3ctl は `_menuOnly` を付けて送り、probe はメニューの probe でないときと、ゲームが動いているときに、もう一度断ります (`"quit refused: it was sent for a game in the main menu with no save loaded, and a game is running"`)。
   - 共有のゲームの `--kill` は、人のものを何も失わないときだけ kill します: セーブの無いメインメニュー、または試験用のセーブを読み込んだ、起動したクライアントのゲーム。それ以外で、ゲームが quit を終えなかったときは、ゲームを動かしたままにします (エラー、kill しない)。
 - `--coop` で起動したクライアントは、ゲームを取り戻せます: そのクライアント (記録の `launchedBy`。`humanOwners` の名前は除く) が `coop end` を送ると、記録の owner がそのクライアントに戻り (`launchedBy` は残す。答えに `"reoccupied": "<owner>"`)。そのあとは、quit だけでなく、そのクライアントのゲームとしてすべての権利 (quit・load・`userSaves` に無い名前への save) を持ちます。取り戻さなくても、起動したクライアントの `quit` は通ります (上)。ほかのクライアントの `coop end` は何も取り戻しません。
 - 読み込んでいるセーブは、ゲームのログから読みます (起動のあとの最後の `Loading game from file` / `Start new game`)。
 - 人のセーブで、ゲームを変える命令を MOD が受け取るたびに (`camera`・`window`・`speed`・`calendar-speed`・`save`・dry run は除く)、起動の記録の `"sharedChanges"` を数えます。`status` の `shared` に共有のゲームが出ます (`occupied: false`・`launchedBy`・`changes`・`modified`・`save`・`testSave`・`text`・`textJa`)。変更されたあとは、保存すると変更が残ること、オートセーブには変更後の状態が入っていること、元に戻すには保存せずに名前のついたセーブを読み直すことも出ます。`coop end` は同じ文を出し、回数を 0 に戻します (回数はゲームに 1 つなので、ほかのクライアントの分も 0 に戻ります)。
-- `coop start`・`launch --coop` は古い台本のために残しています: 終了コード 0 で、stderr と `coopNote` / `coopNoteJa` に文を出します。`coop start` は「no longer needed (since 2026-11-30)」、`launch --coop` は、共有のゲームとして起動したことと、起動したクライアント (`launchedBy`) は quit もできること (2026-11-30 から) です。`--reason` と `--minutes` は受け付けますが、何も変えません。`coop start` は何も変えず、`launch --coop` は上のとおりゲームを起動します。`coop end` は終了コード 0 で、同じ場所に別の文を出します: 変更の回数を 0 に戻したこと (ほかのクライアントの分も)、担当が占有していないゲームはいつでも共有であること。`launch --coop` を打ったクライアントの `coop end` は、そのゲームを取り戻します (上)。記録に残った古い共同作業の印 (`"coop": {...}`) は無視し、設定の `coop` の項目も何も変えません。
+- `coop start`・`launch --coop` は古い台本のために残しています: 終了コード 0 で、stderr と `coopNote` / `coopNoteJa` に文を出します。`coop start` は「no longer needed (since 1.2.0)」、`launch --coop` は、共有のゲームとして起動したことと、起動したクライアント (`launchedBy`) は quit もできること (1.2.0 から) です。`--reason` と `--minutes` は受け付けますが、何も変えません。`coop start` は何も変えず、`launch --coop` は上のとおりゲームを起動します。`coop end` は終了コード 0 で、同じ場所に別の文を出します: 変更の回数を 0 に戻したこと (ほかのクライアントの分も)、担当が占有していないゲームはいつでも共有であること。`launch --coop` を打ったクライアントの `coop end` は、そのゲームを取り戻します (上)。記録に残った古い共同作業の印 (`"coop": {...}`) は無視し、設定の `coop` の項目も何も変えません。
 
 ### 環境変数
 
@@ -2030,7 +2030,7 @@ owner (`--owner` か `TF3CTL_OWNER`) を付けた `launch` と `restart` は、�
 |---|---|---|
 | `ownerCheck` | `false` | ゲームを変える命令は、その `--owner` が起動したゲームにだけ届く。どの担当も占有していないゲームは共有の決まりで共有 (下記) |
 | `humanOwners` | `[]` | クライアントでなく人の `--owner` の名前。その名前で起動したゲームは共有で、その `--owner` も共有の決まりでだけ使える |
-| `coop` | `false` | 効き目なし (2026-11-30 から)。古いファイルが読めるように、読むだけ |
+| `coop` | `false` | 効き目なし (1.2.0 から)。古いファイルが読めるように、読むだけ |
 | `testSavePrefixes` | `["probe-"]` | 試験用セーブとみなす名前の前置き。`road --ignore-errors`・`lights --off`・`stop --remove`・`running-costs` の書き込み・`eval --write` の検査のほか、共有のゲームで `save` が書ける名前、`--param hummer_remote_probe:gameScript=2` を付けて読み込めるセーブ、共有のゲームの命令を人のゲームへの変更として数えるかにも効きます |
 | `testSaveDigitFirst` | `false` | 数字 1 文字で始まる名前 (`3-probe`) も試験用セーブにする |
 | `userSaves` | `[]` | 人のセーブの名前の一覧 (名前全体で照らし、ASCII の大文字小文字は区別しない。`.sav` は付けても付けなくてもよい)。`testSavePrefixes` の前置きや数字の規則に当たっても試験用セーブにしません (`ops-` の下の `["ops-hard-2-unlock"]` など)。上の検査はどれも人のセーブとして扱います。tf3ctl は規則と一緒にこの一覧を MOD に送り、MOD の側でも確認します (古い tf3ctl は送らないので、MOD の側では一覧なしになります)。`save` は共有のゲームでもそうでなくてもこの名前に書きません: この名前への `save`、名前なしの `save` で読み込み中のセーブがこの名前か分からないときは断ります (終了コード 4、`"refused": "user-save"`、何も送らない。`--other-owner-ok`・`--user-asked` でも同じ)。MOD の側でも断ります |
