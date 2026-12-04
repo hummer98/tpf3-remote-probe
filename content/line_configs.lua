@@ -59,11 +59,11 @@ function M.cargoLoads(cargoId)
 	return v
 end
 
--- as cargofilter_window.tl: each stop's StopConfig copied, loading only cargoId at full capacity, and the line
--- marked customFilters (so the base's autoLoadConfig leaves it alone from then on)
 -- whether a stop's platform takes cargoId, from its Terminal flags (as line_util.isTerminalCargoTypeAllowed goes
 -- by the terminal): passengers need passengersLoad or passengersUnload, any other cargo cargoLoad or cargoUnload.
 -- A flag the engine does not give counts as allowed (nothing to go by). Returns true, or nil and why.
+-- (Stricter than the base for cargo, whose check is commented out; used by --cargo only: what the engine does with
+-- cargo turned on at a platform that handles none is unknown, so it is not sent.)
 function M.terminalTakes(stop, cargoId)
 	local group = api.engine.getComponent(field(stop, "stationGroup"), CT().STATION_GROUP)
 	local station = toList(group and field(group, "stations"))[(tonumber(field(stop, "station")) or -1) + 1]
@@ -76,83 +76,265 @@ function M.terminalTakes(stop, cargoId)
 	return true
 end
 
--- the base's cargo_util (a GUI module): which cargo a station's catchment takes and gives, as autoLoadConfig and
--- the cargo filter window read it. nil where it does not load (then every stop loads, as before: see applyCargo).
-M.CARGO_UTIL = "::/gui/main/cargo_util.tl"
-function M.loadCargoUtil()
-	local req = ug_require or require
-	local ok, cu = pcall(req, M.CARGO_UTIL)
-	if ok and type(cu) == "table" and type(cu.getInputOutputStocksForStation) == "function" then return cu end
+---------------------------------------------------------------------------------------------------------------------
+-- Which cargo each stop loads: the rules of the base's line_util.autoLoadConfig (game build 40456), kept here
+-- because line_util requires react modules and cannot be loaded in the guiUpdate script's Lua state, where the cmd
+-- way runs. The function names of the base are given at each step. Two parts: reading a stop (readStopCargo, the
+-- engine) and the plan (planLoads, pure).
+
+-- a flag of the engine's Terminal: nil (not given) counts as allowed, as in terminalTakes (the base reads nil as not
+-- allowed; the engine gives booleans, so it should not matter)
+local function allowed(v) return v ~= false end
+
+-- the cargo types of one station's catchment, as cargo_util.getInputOutputStocksForStation reads them with
+-- skipStorage true (real: industries and town buildings) and false (all: a storage stock counts as both an input
+-- and an output, so a warehouse takes and gives what it can hold)
+local function stationStocks(station)
+	local T = api.type.enum.StockListType
+	local realIn, realOut, allIn, allOut = {}, {}, {}, {}
+	for _, e in ipairs(toList(api.engine.system.catchmentAreaSystem.getStationCatchables(station, true))) do
+		local list = api.engine.getComponent(e, CT().STOCK_LIST)
+		for i, stock in ipairs(toList(list and field(list, "stocks"))) do
+			local kind = tonumber(field(stock, "type"))
+			for _, c in ipairs(toList(api.engine.util.stock.getStockCargoTypes(e, i - 1))) do
+				c = tonumber(c)
+				if c then
+					if kind == T.InputStock then realIn[c] = true end
+					if kind == T.OutputStock then realOut[c] = true end
+					if kind ~= T.OutputStock then allIn[c] = true end
+					if kind ~= T.InputStock then allOut[c] = true end
+				end
+			end
+		end
+	end
+	return realIn, realOut, allIn, allOut
+end
+
+-- line_util.isReallyPassengerStop: people in the catchment, or another station they can walk to. reach: the
+-- engine's getStation2stationsAndDistancesMap(), read once per line (false when it could not be read: then a
+-- passenger station counts as one, as the probe did before)
+local function reallyPassengerStop(station, reach)
+	local people = toList(api.engine.system.catchmentAreaSystem.getStationCatchables(station, false))
+	if #people > 0 then return true end
+	if reach == false then return true end
+	local r = reach and reach[station]
+	if r then
+		for other in pairs(r) do
+			if other ~= station then return true end
+		end
+	end
+	return false
+end
+
+function M.readReach()
+	local ok, m = pcall(function() return api.engine.system.catchmentAreaSystem.getStation2stationsAndDistancesMap() end)
+	if ok and m ~= nil then return m end
+	return false
+end
+
+-- one stop (a Line.Stop: station and terminal 0-based, after platform assignment), as
+-- collectRealCargoInfoAndPassengerCount reads it: every station of the stop's station group, cargo unloaded only
+-- where the platform unloads cargo (getTerminal; no platform: allowed) and loaded only where it loads cargo; the
+-- warehouse sets without what the stop's industries and town buildings already take or give. Passengers:
+-- addPassengerByDefault (a passenger station, at a platform that takes passengers) and whether the stop counts as a
+-- passenger stop. Errors when the engine cannot be read.
+function M.readStopCargo(stop, reach)
+	local group = api.engine.getComponent(field(stop, "stationGroup"), CT().STATION_GROUP)
+	local stations = toList(group and field(group, "stations"))
+	local si, ti = tonumber(field(stop, "station")) or -1, tonumber(field(stop, "terminal")) or -1
+	local terminal
+	if si >= 0 and stations[si + 1] then
+		local sc = api.engine.getComponent(stations[si + 1], CT().STATION)
+		terminal = sc and toList(field(sc, "terminals"))[ti + 1]
+	end
+	local canLoad = not terminal or allowed(field(terminal, "cargoLoad"))
+	local canUnload = not terminal or allowed(field(terminal, "cargoUnload"))
+	-- isTerminalCargoTypeAllowed: passengers need a platform that loads or unloads them; other cargo always passes
+	local passengersAllowed = not terminal or not (field(terminal, "passengersLoad") == false and field(terminal, "passengersUnload") == false)
+	local info = { realInput = {}, realOutput = {}, warehouseInput = {}, warehouseOutput = {},
+		passengersAllowed = passengersAllowed, passengerLoad = false, passengerStop = false }
+	for _, st in ipairs(stations) do
+		local realIn, realOut, allIn, allOut = stationStocks(st)
+		if canUnload then
+			for c in pairs(realIn) do info.realInput[c] = true end
+			for c in pairs(allIn) do info.warehouseInput[c] = true end
+		end
+		if canLoad then
+			for c in pairs(realOut) do info.realOutput[c] = true end
+			for c in pairs(allOut) do info.warehouseOutput[c] = true end
+		end
+		if passengersAllowed and api.engine.util.station.isStationOfType(st, false) then
+			info.passengerLoad = true
+			if reallyPassengerStop(st, reach) then info.passengerStop = true end
+		end
+	end
+	for c in pairs(info.realInput) do info.warehouseInput[c] = nil end
+	for c in pairs(info.realOutput) do info.warehouseOutput[c] = nil end
+	return info
+end
+
+-- every stop of a list read; infos[i] nil where it could not be read. Returns infos and how many could not.
+function M.readLineCargo(list)
+	local reach = M.readReach()
+	local infos, unread = {}, 0
+	for i, s in ipairs(list) do
+		local ok, info = pcall(M.readStopCargo, s, reach)
+		if ok and type(info) == "table" then infos[i] = info else unread = unread + 1 end
+	end
+	return infos, unread
+end
+
+-- the plan, from a stop's infos (readStopCargo, in line order; every one read). Returns loads (per stop, the set
+-- of cargo type ids it loads) and matched (the cargo types with a stop that takes them, from activateLoadingStops).
+function M.planLoads(infos, passengerId)
+	local n = #infos
+	local loads, passengerStops = {}, 0
+	for i, info in ipairs(infos) do
+		loads[i] = {}
+		if info.passengerLoad then loads[i][passengerId] = true end
+		if info.passengerStop then passengerStops = passengerStops + 1 end
+	end
+	-- removePassengersIfSinglePassengerStop
+	if passengerStops < 2 then
+		for i = 1, n do loads[i][passengerId] = nil end
+	end
+	-- classifyCargoTypes: a warehouse is the source of a cargo only real consumers on the line take, and the sink of
+	-- one only real producers give
+	local producer, consumer, source, sink = {}, {}, {}, {}
+	for _, info in ipairs(infos) do
+		for c in pairs(info.realOutput) do producer[c] = true end
+		for c in pairs(info.realInput) do consumer[c] = true end
+	end
+	for c in pairs(consumer) do if not producer[c] then source[c] = true end end
+	for c in pairs(producer) do if not consumer[c] then sink[c] = true end end
+	-- acceptsCargo, activateCargoType (isTerminalCargoTypeAllowed: only passengers are ever refused)
+	local function accepts(info, c) return info.realInput[c] or (sink[c] and info.warehouseInput[c]) or false end
+	local function activate(i, c)
+		if c == passengerId and not infos[i].passengersAllowed then return end
+		loads[i][c] = true
+	end
+	local function acceptedElsewhere(i, c)
+		for j, other in ipairs(infos) do
+			if j ~= i and accepts(other, c) then return true end
+		end
+		return false
+	end
+	-- activateLoadingStops
+	local matched = {}
+	for i, info in ipairs(infos) do
+		for c in pairs(info.realOutput) do
+			if acceptedElsewhere(i, c) then activate(i, c); matched[c] = true end
+		end
+		for c in pairs(info.warehouseOutput) do
+			if source[c] and acceptedElsewhere(i, c) then activate(i, c); matched[c] = true end
+		end
+	end
+	-- activateFallbackCargo: nothing matched on a cargo line with a consumer: everything produced loads
+	if n > 1 and passengerStops < 2 and next(consumer) ~= nil and next(matched) == nil then
+		for i, info in ipairs(infos) do
+			for c in pairs(info.realOutput) do activate(i, c) end
+		end
+	end
+	-- keepMatchedCargoOnBoard: from each stop loading a matched cargo, on round the line (back to the first stop)
+	-- up to the next stop that takes it, every stop between loads it too, so it is not unloaded there
+	for c in pairs(matched) do
+		local positions = {}
+		for i = 1, n do if loads[i][c] then positions[#positions + 1] = i end end
+		for _, p in ipairs(positions) do
+			for offset = 1, n - 1 do
+				local k = (p - 1 + offset) % n + 1
+				if accepts(infos[k], c) then break end
+				activate(k, c)
+			end
+		end
+	end
+	return loads, matched
+end
+
+-- a stop's load vector (makeIdvector) from a set of cargo type ids
+local function loadVector(set)
+	local v = M.idVector(false)
+	for c in pairs(set or {}) do v[c + 1] = true end
+	return v
+end
+
+-- each stop's StopConfig copied with the load and maxLoad given (forceUnload and the rest kept); list changed in place
+local function setLoads(list, loadOf)
+	for i, s in ipairs(list) do
+		local cfg = api.type.Line.StopConfig.new(s.stopConfig)
+		cfg.load = loadOf(i)
+		cfg.maxLoad = M.idVector(1)
+		s.stopConfig = cfg
+	end
+end
+
+-- the cmd way's autoLoadConfig: every stop's load from the plan, maxLoad full (makeIdvector(100, true)), the rest
+-- of each stop's config kept (the base only sets load and maxLoad). A stop that cannot be read: nothing changes
+-- (the stops keep what they had, new ones passengers as makeNewStop) and the note says so. Returns a note or nil.
+function M.applyAutoLoads(comp)
+	local list = toList(comp.stops)
+	local infos, unread = M.readLineCargo(list)
+	if unread > 0 then
+		return string.format("%d of %d stops could not be read, so the loads were not worked out (the stops keep " ..
+			"theirs, new ones load passengers at passenger stations)", unread, #list)
+	end
+	local loads = M.planLoads(infos, api.res.cargoTypeRep.getPassengerCargoTypeId())
+	setLoads(list, function(i) return loadVector(loads[i]) end)
+	comp.stops = list
 	return nil
 end
 
--- whether the stop gives cargoId, as autoLoadConfig's keepCargo decides it: the station's catchment has it in an
--- output or storage stock (skipStorage false: a warehouse gives what it stores) and the platform loads cargo.
--- nil when that cannot be told (no cargo_util, no station, an error).
-function M.stopGives(stop, cargoId, cu)
-	if not cu then return nil end
-	local ok, gives = pcall(function()
-		local group = api.engine.getComponent(field(stop, "stationGroup"), CT().STATION_GROUP)
-		local stations = toList(group and field(group, "stations"))
-		local station = stations[(tonumber(field(stop, "station")) or -1) + 1]
-		if not station then return nil end
-		local sc = api.engine.getComponent(station, CT().STATION)
-		local t = sc and toList(field(sc, "terminals"))[(tonumber(field(stop, "terminal")) or -1) + 1]
-		if t and field(t, "cargoLoad") == false then return false end
-		local _, _, outputs = cu.getInputOutputStocksForStation(station, false)
-		return outputs ~= nil and outputs[cargoId] == true
-	end)
-	if not ok then return nil end
-	return gives
-end
-
--- --cargo: load only cargoId, at the stops that give it. The base (autoLoadConfig's keepCargo, the cargo filter)
--- turns load on only at stops that give the cargo; a stop with load on does not unload it, so loading it at every
--- stop meant it was never delivered (the game's line warning "loaded at stop 1 but cannot be unloaded anywhere",
--- 2026-11-19). Passengers load everywhere as before: they get off at their destination either way. A stop
--- that cannot be told (cargo_util missing in the cmd way, or a read that failed) loads, as before, and the returned
--- note says so; no stop giving it while every stop could be told is an error. cu: M.loadCargoUtil() (tests: a fake).
--- Returns a note or nil.
-function M.applyCargo(comp, cargoId, cu)
-	local passenger = cargoId == api.res.cargoTypeRep.getPassengerCargoTypeId()
-	if cu == nil and not passenger then cu = M.loadCargoUtil() end
+-- --cargo: load only cargoId, as the cargo filter window sets it after the base's autoLoadConfig (cargofilter_window.tl:
+-- each stop's StopConfig copied, maxLoad full, the line marked customFilters so autoLoadConfig leaves it alone from
+-- then on): the stops where the plan above loads cargoId, so it stays on board through stops that do not take it and
+-- comes off where one does.
+-- Not as the base, on purpose: when the plan loads it nowhere (no stop on the line takes it, e.g. it goes on from
+-- a transfer station; or passengers with fewer than two passenger stops), it loads where it is given (an output or
+-- storage stock in reach of a platform that loads cargo; passengers: every stop), as the probe did before, since the
+-- caller asked for it; and a stop that cannot be read loads it too. Either way the note says so. No stop giving it
+-- is an error. Returns a note or nil.
+function M.applyCargo(comp, cargoId)
+	local passengerId = api.res.cargoTypeRep.getPassengerCargoTypeId()
+	local passenger = cargoId == passengerId
 	local list = toList(comp.stops)
-	local load, unknown, any = {}, 0, false
 	for i, s in ipairs(list) do
-		-- the base never turns on a cargo a platform cannot handle (autoLoadConfig's keepCargo, the cargo filter's
-		-- allowed rows); what the engine does with one is unknown, so it is not sent
 		local ok, why = M.terminalTakes(s, cargoId)
 		if not ok then
 			error(string.format("stop %d (station group %s): its platform %s; nothing sent", i, tostring(field(s, "stationGroup")), why), 0)
 		end
-		local g = true
-		if not passenger then
-			g = M.stopGives(s, cargoId, cu)
-			if g == nil then unknown, g = unknown + 1, true end
-			if g then any = true end
+	end
+	local infos, unread = M.readLineCargo(list)
+	local load, any, note = {}, false, nil
+	if unread == 0 then
+		local loads = M.planLoads(infos, passengerId)
+		for i = 1, #list do
+			load[i] = loads[i][cargoId] == true
+			any = any or load[i]
 		end
-		load[i] = g
 	end
-	if not passenger and unknown == 0 and not any then
-		error("no stop gives this cargo (no output or storage stock of it in reach of a loading platform); nothing sent", 0)
+	if not any then
+		for i = 1, #list do
+			local info = infos[i]
+			load[i] = passenger or not info or info.realOutput[cargoId] == true or info.warehouseOutput[cargoId] == true
+			any = any or (info ~= nil and load[i])
+		end
+		if not passenger and not any and unread == 0 then
+			error("no stop gives this cargo (no output or storage stock of it in reach of a loading platform); nothing sent", 0)
+		end
+		if unread > 0 then
+			note = string.format("--cargo: %d of %d stops could not be read, so they load it too; a stop that loads " ..
+				"a cargo does not unload it", unread, #list)
+		else
+			note = (passenger and "--cargo: fewer than two stops are passenger stops, so it loads at every stop"
+				or "--cargo: no stop on the line takes it, so it loads where it is given") ..
+				"; it comes off only at a stop that does not load it"
+		end
 	end
-	local stops = {}
-	for i, s in ipairs(list) do
-		local cfg = api.type.Line.StopConfig.new(s.stopConfig)
-		cfg.load = load[i] and M.cargoLoads(cargoId) or M.idVector(false)
-		cfg.maxLoad = M.idVector(1)
-		s.stopConfig = cfg
-		stops[#stops + 1] = s
-	end
-	comp.stops = stops
+	setLoads(list, function(i) return load[i] and M.cargoLoads(cargoId) or M.idVector(false) end)
+	comp.stops = list
 	comp.customFilters = true
-	if unknown > 0 then
-		return string.format("--cargo: %d of %d stops could not be read (no cargo_util here?), so they load it too; " ..
-			"a stop that loads a cargo does not unload it", unknown, #list)
-	end
-	return nil
+	return note
 end
-
 -- { stationGroup, station, terminal } per stop, as numbers
 function M.stopsOf(stops)
 	local out = {}
@@ -380,8 +562,10 @@ local function waitingTime(groupId)
 	return (ok and road and not rail) and 30 or 60
 end
 
--- passengers on at a passenger station, as the base's addPassengerByDefault (line_util.tl); cargo is left to
--- --cargo in the cmd way (the base works it out from the stations' stocks in autoLoadConfig)
+-- passengers on at a passenger station, as the base's autoLoadConfig does (addPassengerByDefault, line_util.tl).
+-- Not as the base, on purpose: the base's makeNewStop loads nothing and leaves it to autoLoadConfig; the probe kept
+-- passengers here so that a new stop of a line autoLoadConfig skips (custom filters) or cannot be worked out for
+-- (a stop's catchment unread) still takes people. Otherwise applyAutoLoads (cmdLine) works the loads out anew.
 local function passengerLoads(groupId)
 	local loads = M.idVector(false)
 	local group = api.engine.getComponent(groupId, CT().STATION_GROUP)
@@ -412,9 +596,10 @@ function M.newStop(groupId)
 end
 
 -- The cmd way. r: { kind = "create" | "update", line, stops = { { stationGroup } } or nil, cargo }. Returns the
--- Line component to send and notes (platforms the engine found none for). An update keeps the line's own stop
--- (platform, waiting times, cargo settings) for each requested stop at the same station group, in order, as the
--- line manager keeps the stops it does not touch; waypoints go.
+-- Line component to send and notes (platforms the engine found none for, stops that could not be read). An update
+-- keeps the line's own stop (platform, waiting times, force unload) for each requested stop at the same station
+-- group, in order, as the line manager keeps the stops it does not touch; waypoints go. With stops, every stop's
+-- load is then worked out again as autoLoadConfig does (applyAutoLoads), unless the line has customFilters.
 function M.cmdLine(r)
 	local old = r.kind == "update" and api.engine.getComponent(r.line, CT().LINE) or nil
 	if r.kind == "update" and not old then error("no line " .. tostring(r.line), 0) end
@@ -462,6 +647,12 @@ function M.cmdLine(r)
 			end
 		end
 		comp.stops = stops
+		-- as the line manager: autoLoadConfig after the stops change, unless the line has its own cargo filter
+		-- (customFilters); --cargo sets the loads itself below
+		if not r.cargo and not field(comp, "customFilters") then
+			local note = M.applyAutoLoads(comp)
+			if note then notes[#notes + 1] = note end
+		end
 	elseif r.terminals or r.loadModes or r.forceUnload then
 		-- an update of the line's own stops (waypoints kept): their platforms, load modes and force unload as given
 		local stops = toList(comp.stops)

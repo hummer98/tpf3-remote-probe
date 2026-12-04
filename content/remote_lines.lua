@@ -7,8 +7,8 @@
 --     makeLineColor), as the line manager builds a line. It is a GUI module that requires react ones, so like the
 --     vehicle commands' gui way it runs in the speed control's join (publishUi "lines"), and the recipe reports
 --     under its own key (REPORT_KEY).
---   cmd: Line.Stop built here, platforms from lineSystem.getBestLineAssignment; cargo is loaded only as --cargo
---     says (the base works it out from the stations' stocks), passengers at passenger stations.
+--   cmd: Line.Stop built here, platforms from lineSystem.getBestLineAssignment; each stop's loads by the rules of
+--     the base's autoLoadConfig, applied here (line_configs.planLoads), or as --cargo says.
 -- A rename (makeEntitySetNameCmd) and a delete (makeLineDestroyCmd) are engine commands in the base too, sent from
 -- here either way.
 --
@@ -25,8 +25,8 @@ local SETTLE_FRAMES = 2
 local CARRIERS = { "ROAD", "RAIL", "TRAM", "AIR", "WATER", "OTHER" }
 local GUI_NOTE = "via gui: built by the base's line_util in the speed control (the speed buttons' react recipe), " ..
 	"so it needs a game on screen with the speed buttons; the result is read back from the engine"
-local CMD_NOTE = "via cmd: stops built by the probe; cargo is loaded only with --cargo (passengers at passenger " ..
-	"stations), where the base's autoLoadConfig picks it from the stations' stocks"
+local CMD_NOTE = "via cmd: stops built by the probe; their loads worked out by the probe with the rules of the " ..
+	"base's autoLoadConfig (game build 40456), from the stocks in reach of each stop"
 local NO_REPORT_NOTE = "via gui: no report from the speed control came through: what was sent is unknown (the " ..
 	"line shows what the engine holds)"
 

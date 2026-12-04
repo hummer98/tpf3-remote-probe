@@ -2650,7 +2650,8 @@ All unchecked in game. There is no command to build stations.
 - `line update <line>` takes `--stops` (replaces the stop list), `--name` (`makeEntitySetNameCmd`) and / or
   `--cargo`. Stops of the same station group keep their settings, as in the base. When a new stop has no
   platform, every stop is reassigned (`allowTerminalChanges = true`) as the base does, so existing platforms may
-  change; via gui the base `autoLoadConfig` also redistributes cargo (except on lines with custom filters).
+  change; the loads are worked out anew, via gui by the base `autoLoadConfig`, via cmd by the same rules (except
+  on lines with custom filters).
   Reordering alone keeps platforms. Waypoints are lost. Via gui without the recipe's report, an update counts as
   done when the stops are as asked and differ from before, so a `--cargo`-only change, or one that keeps the stops,
   times out after 60 s.
@@ -2688,18 +2689,36 @@ All unchecked in game. There is no command to build stations.
   nothing.
 - `line delete <line>` sells the vehicles first (only with `--sell-vehicles`), and sends `makeLineDestroyCmd` once
   the sale succeeded.
-- `--cargo <id or name>` loads only that cargo, at the stops whose station has it in an output stock, as the base
-  does (`load` true there, false elsewhere, `maxLoad` 1, `customFilters = true`): a stop that loads a cargo does not
-  unload it, so loading it everywhere meant it was never delivered. No stop giving it is an error; where the base's
-  `cargo_util` cannot be read (the cmd way may run without it), every stop loads, as before. A stop whose platform handles neither loading nor unloading of
-  that kind (passengers or cargo) is an error before anything is sent. There is no `buy --cargo`: the base store
-  does not pick cargo per vehicle; what a vehicle loads is set by the line's stops.
+- `--cargo <id or name>` loads only that cargo, at the stops where the base's `autoLoadConfig` rules (game build
+  40456, `line_util.tl`) load it, then marks the line `customFilters = true` as the cargo filter window does (`load`
+  true there, false elsewhere, `maxLoad` 1). The rules, applied by the probe itself because `line_util` cannot be
+  read in the Lua state the cmd way runs in: a stop loads a cargo that an industry or town building in reach of its
+  station group makes (an output stock, the stop's platform loading cargo) and another stop on the line takes (an input stock,
+  the platform unloading cargo); from there every stop up to the next one that takes it, round the end of the line
+  too, loads it as well, so it stays on board and comes off only where it is taken (a stop that loads a cargo does
+  not unload it). A warehouse (a storage stock) gives a cargo only when nothing on the line makes it but something
+  takes it, and takes one only when something makes it but nothing takes it. Not as the base, on purpose: when
+  these rules load the cargo nowhere (nothing on the line takes it, e.g. it goes on from a transfer station; passengers when fewer than
+  two stops are passenger stops), it loads at every stop that gives it (an output or storage stock in reach;
+  passengers: every stop), with a note; a
+  stop whose catchment cannot be read loads it too, with a note. No stop giving it is an error. A stop whose
+  platform handles neither loading nor unloading of that kind (passengers or cargo) is an error before anything is
+  sent. There is no `buy --cargo`: the base store does not pick cargo per vehicle; what a vehicle loads is set by
+  the line's stops.
 - `--via gui` (default) builds the line with the base `line_util.tl` as the line manager does (`makeNewStop`,
   `autoLoadConfig`, `autoAssignTerminals`, `makeLineColor`), in the speed buttons' recipe like the vehicle
   commands; report key `hummer_remote_probe.lines`. `--via cmd` builds `Line.Stop` itself with platforms from
-  `lineSystem.getBestLineAssignment` (0/0 where it finds none, as the base, noted), loads passengers at passenger
-  stations and otherwise only `--cargo`, waiting time 30 s for road or tram stations without rail and 60 s
-  otherwise.
+  `lineSystem.getBestLineAssignment` (0/0 where it finds none, as the base, noted), waiting time 30 s for road or
+  tram stations without rail and 60 s otherwise. When the stops change (create, or update with `--stops`) and the
+  line has no custom filters, each stop's loads are worked out by the same rules as the base's `autoLoadConfig`
+  (see `--cargo`; build 40456): cargo as above, passengers at passenger stations when at least two stops are
+  passenger stops (people in reach, or another station they can walk to), and when a line of more than one stop with
+  fewer than two passenger stops and something on it that takes a cargo has nothing matched, every cargo made in
+  reach loads; `maxLoad` 1, the rest of each stop's config kept. When a stop's
+  catchment cannot be read nothing is worked out (the stops keep their loads, new ones load passengers at
+  passenger stations) and a note says so. New stops of a line with custom filters also load passengers at passenger
+  stations, on purpose: the base's `makeNewStop` loads nothing and leaves it to `autoLoadConfig`, which skips such a
+  line.
 - Checked before sending, either way: at least 2 stops, no two neighbouring stops (last and first too) in the same
   group, every group the company's or nobody's with stations and platforms, a carrier common to all stops; after
   building, every stop's station and terminal exist. Otherwise nothing is sent: the base may send -1 for a group

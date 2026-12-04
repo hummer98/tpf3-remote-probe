@@ -4236,6 +4236,26 @@ local function hasNote(a, text)
 	return false
 end
 
+-- cargo in reach of stations, for the loads the probe works out as the base's autoLoadConfig (line_configs.planLoads):
+-- stocks[station] = { { "in" | "out" | "store", cargo type id }, ... }, each an industry of its own in the station's
+-- catchment. Returns extra (the world's options) with industries and catchables set.
+local function stockedWorld(stocks, extra)
+	extra = extra or {}
+	local KIND = { ["in"] = 0, out = 1, store = 2 } -- api.type.enum.StockListType
+	local industries, catchables, n = {}, extra.catchables or {}, 0
+	for st, list in pairs(stocks) do
+		catchables[st] = catchables[st] or {}
+		catchables[st].cargo = catchables[st].cargo or {}
+		for _, s in ipairs(list) do
+			n = n + 1
+			industries[8800 + n] = { name = "Industry " .. n, stocks = { { type = KIND[s[1]], cargoType = s[2] } } }
+			table.insert(catchables[st].cargo, 8800 + n)
+		end
+	end
+	extra.industries, extra.catchables = industries, catchables
+	return extra
+end
+
 test("core.lineArgs: create, update, delete; empty, single, nil, userdata and malformed stops refused", function()
 	local a = core.lineArgs({ action = "create", stops = { "Central", " 42 ", 43 } })
 	eq(a.via, "gui"); eq(a.stops[1], "Central"); eq(a.stops[2], 42, "digits are an id"); eq(a.stops[3], 43)
@@ -4496,7 +4516,7 @@ end)
 
 test("line update: stops added keep the old stops' platforms; a rename alone; cargo as the cargo filter sets it", function()
 	for _, via in ipairs({ "gui", "cmd" }) do
-		local g = lineWithVehicles()
+		local g = lineWithVehicles(stockedWorld({ [411] = { { "out", 2 } }, [431] = { { "in", 2 } } }))
 		send(g, 670, "line", string.format('{ action = "update", line = 21, stops = { 41, 42, 43 }, name = "[probe] Bus", via = %q }', via))
 		frames(g, FIRST)
 		local a, n = final(g, 670)
@@ -4626,95 +4646,275 @@ test("line --cargo: a platform that cannot take the cargo is refused before send
 	end
 end)
 
-test("line --cargo: load only at the stops that give the cargo, so the destination unloads it (BUG 2026-11-19)", function()
-	-- the base's cargo_util, faked: Central (411) has coal in an output stock, Central Market (431) takes it
-	local CU = "::/gui/main/cargo_util.tl"
-	local function withCargoUtil(outputs, f)
-		-- outputs[station] = { [cargo] = "output" | "storage" }: storage counts only with skipStorage false
-		package.loaded[CU] = { getInputOutputStocksForStation = function(station, skipStorage)
-			local out = {}
-			for c, kind in pairs(outputs[station] or {}) do
-				if kind == "output" or (kind == "storage" and not skipStorage) then out[c] = true end
-			end
-			return {}, 0, out, 0
-		end }
-		local ok, err = pcall(f)
-		package.loaded[CU] = nil
-		assert(ok, err)
-	end
+-- the load vector of each stop of the line last sent of a kind (lineCreate / lineUpdate), for one cargo type id
+local function sentLoads(g, kind, cargoId)
+	local list = sent(g, kind)
+	local out = {}
+	for i, s in ipairs(list[#list].line.stops) do out[i] = s.stopConfig.load[cargoId + 1] end
+	return out
+end
+
+local function eqList(got, want, what)
+	eq(#got, #want, what .. ": count")
+	for i = 1, #want do eq(got[i], want[i], what .. ": stop " .. i) end
+end
+
+test("line --cargo: loaded where it is made, kept on board to the stop that takes it (BUG 2026-11-19, 2026-12-04)", function()
 	for _, via in ipairs({ "gui", "cmd" }) do
-		withCargoUtil({ [411] = { [1] = "output" } }, function()
-			local g = lineWorld()
-			send(g, 760, "line", string.format('{ action = "create", stops = { 41, 43 }, cargo = "coal", via = %q }', via))
+		-- two stops: coal made at Central (411), taken at Central Market (431)
+		local g = lineWorld(stockedWorld({ [411] = { { "out", 1 } }, [431] = { { "in", 1 } } }))
+		send(g, 760, "line", string.format('{ action = "create", stops = { 41, 43 }, cargo = "coal", via = %q }', via))
+		frames(g, FIRST)
+		local a = final(g, 760)
+		eq(a.ok, true, via .. " " .. tostring(a.error))
+		eqList(sentLoads(g, "lineCreate", 1), { true, false }, via .. ": loaded where it is made, unloaded where taken")
+		eq(#sent(g, "lineCreate")[1].line.stops[2].stopConfig.load, 3, "still one entry per cargo type")
+		eq(sent(g, "lineCreate")[1].line.customFilters, true)
+		truthy(not hasNote(a, "no stop on the line takes it") and not hasNote(a, "could not be read"), via .. ": no note when the base's rules place it")
+		-- three stops, nothing at the middle one (seen in game, build 40456: the base's line window keeps the cargo
+		-- loaded there, so it is not unloaded before the stop that takes it)
+		g = lineWorld(stockedWorld({ [411] = { { "out", 1 } }, [431] = { { "in", 1 } } }))
+		send(g, 761, "line", string.format('{ action = "create", stops = { 41, 42, 43 }, cargo = "coal", via = %q }', via))
+		frames(g, FIRST)
+		eq(final(g, 761).ok, true, via .. " " .. tostring(final(g, 761).error))
+		eqList(sentLoads(g, "lineCreate", 1), { true, true, false }, via .. ": the middle stop keeps it on board")
+		-- the same round the end of the line: taken at the first stop, made at the second
+		g = lineWorld(stockedWorld({ [411] = { { "out", 1 } }, [431] = { { "in", 1 } } }))
+		send(g, 762, "line", string.format('{ action = "create", stops = { 43, 41, 42 }, cargo = "coal", via = %q }', via))
+		frames(g, FIRST)
+		eq(final(g, 762).ok, true, via .. " " .. tostring(final(g, 762).error))
+		eqList(sentLoads(g, "lineCreate", 1), { false, true, true }, via .. ": kept on board back to the first stop")
+		-- nothing gives coal: an error, nothing sent
+		g = lineWorld(stockedWorld({ [431] = { { "in", 1 } } }))
+		send(g, 763, "line", string.format('{ action = "create", stops = { 41, 43 }, cargo = "coal", via = %q }', via))
+		frames(g, FIRST)
+		local d = final(g, 763)
+		eq(d.ok, false, via)
+		truthy(tostring(d.error):find("no stop gives", 1, true), tostring(d.error))
+		eq(#sent(g, "lineCreate"), 0, via .. ": nothing sent")
+		eq(g.crashed, nil, via)
+	end
+end)
+
+test("line --cargo: a warehouse is the source only of what nothing on the line makes, the sink only of what nothing takes", function()
+	for _, via in ipairs({ "gui", "cmd" }) do
+		local function loads(stocks, stops, id)
+			local g = lineWorld(stockedWorld(stocks))
+			send(g, id, "line", string.format('{ action = "create", stops = %s, cargo = "coal", via = %q }', stops, via))
 			frames(g, FIRST)
-			local a = final(g, 760)
+			local a = final(g, id)
 			eq(a.ok, true, via .. " " .. tostring(a.error))
-			local stops = sent(g, "lineCreate")[1].line.stops
-			eq(stops[1].stopConfig.load[2], true, via .. ": loaded where it is made")
-			eq(stops[2].stopConfig.load[2], false, via .. ": not at the destination, so it is unloaded there")
-			eq(#stops[2].stopConfig.load, 3, "still one entry per cargo type")
-			eq(sent(g, "lineCreate")[1].line.customFilters, true)
-		end)
-		withCargoUtil({}, function()
-			local g = lineWorld()
-			send(g, 761, "line", string.format('{ action = "create", stops = { 41, 43 }, cargo = "coal", via = %q }', via))
-			frames(g, FIRST)
-			local a = final(g, 761)
-			eq(a.ok, false, via)
-			truthy(tostring(a.error):find("no stop gives", 1, true), tostring(a.error))
-			eq(#sent(g, "lineCreate"), 0, via .. ": nothing sent")
-		end)
+			eq(g.crashed, nil, via)
+			return sentLoads(g, "lineCreate", 1), a
+		end
+		-- a warehouse at Central, the consumer at Central Market: the warehouse is the source
+		eqList(loads({ [411] = { { "store", 1 } }, [431] = { { "in", 1 } } }, "{ 41, 43 }", 770), { true, false },
+			via .. ": the warehouse gives it")
+		-- and a mine at Harbour too: the mine gives it, the warehouse does not
+		eqList(loads({ [411] = { { "store", 1 } }, [421] = { { "out", 1 } }, [431] = { { "in", 1 } } }, "{ 41, 42, 43 }", 771),
+			{ false, true, false }, via .. ": a real producer on the line, so the warehouse is no source")
+		-- made at Central, nothing takes it but a warehouse at Central Market: the warehouse is the sink
+		eqList(loads({ [411] = { { "out", 1 } }, [431] = { { "store", 1 } } }, "{ 41, 43 }", 772), { true, false },
+			via .. ": unloaded at the warehouse")
+		-- with a real consumer on the line, the warehouse on the way is no sink: kept on board through it
+		eqList(loads({ [411] = { { "out", 1 } }, [421] = { { "store", 1 } }, [431] = { { "in", 1 } } }, "{ 41, 42, 43 }", 773),
+			{ true, true, false }, via .. ": kept on board through the warehouse")
+		-- made and stored, nothing takes it: loaded where it is made (the plan has no consumer: --cargo's own rule)
+		local got, a = loads({ [411] = { { "out", 1 } } }, "{ 41, 43 }", 774)
+		eqList(got, { true, false }, via .. ": no consumer, loaded where made")
+		-- and the answer says so (the gui way has no notes in its answer: the log)
+		if via == "cmd" then truthy(hasNote(a, "no stop on the line takes it"), via .. ": and the answer says so") end
 	end
 end)
 
-test("line --cargo: a warehouse gives what it stores; passengers load everywhere; unreadable stops load, with a note", function()
-	local CU = "::/gui/main/cargo_util.tl"
-	local function fakeCU(outputs)
-		package.loaded[CU] = { getInputOutputStocksForStation = function(station, skipStorage)
-			local out = {}
-			for c, kind in pairs(outputs[station] or {}) do
-				if kind == "output" or (kind == "storage" and not skipStorage) then out[c] = true end
-			end
-			return {}, 0, out, 0
-		end }
-	end
-	-- a warehouse (storage stock) at Central: it gives coal, as in the base's keepCargo (skipStorage false)
-	fakeCU({ [411] = { [1] = "storage" } })
+test("line --cargo: passengers by passenger stops; unreadable stops load it, with a note", function()
+	-- passengers, two passenger stops that people can walk between: every stop
 	local g = lineWorld()
-	send(g, 770, "line", '{ action = "create", stops = { 41, 43 }, cargo = "coal", via = "gui" }')
+	send(g, 780, "line", '{ action = "create", stops = { 41, 43 }, cargo = "passengers", via = "gui" }')
 	frames(g, FIRST)
-	eq(final(g, 770).ok, true, tostring(final(g, 770).error))
-	local stops = sent(g, "lineCreate")[1].line.stops
-	eq(stops[1].stopConfig.load[2], true, "the warehouse loads"); eq(stops[2].stopConfig.load[2], false)
-	-- passengers: every stop, whatever the stocks say
-	fakeCU({})
-	g = lineWorld()
-	send(g, 771, "line", '{ action = "create", stops = { 41, 43 }, cargo = "passengers", via = "gui" }')
+	eq(final(g, 780).ok, true, tostring(final(g, 780).error))
+	eqList(sentLoads(g, "lineCreate", 0), { true, true }, "passengers at both")
+	-- no passenger stop (nobody in reach, no station to walk to): still every stop, as asked, with a note
+	g = lineWorld({ station2stations = {} })
+	send(g, 781, "line", '{ action = "create", stops = { 41, 43 }, cargo = "passengers", via = "cmd" }')
 	frames(g, FIRST)
-	eq(final(g, 771).ok, true, tostring(final(g, 771).error))
-	stops = sent(g, "lineCreate")[1].line.stops
-	eq(stops[1].stopConfig.load[1], true); eq(stops[2].stopConfig.load[1], true)
-	-- no cargo_util at all (the cmd way's Lua state may lack it): every stop loads, as before, and the answer says so
-	package.loaded[CU] = nil
-	package.preload[CU] = function() error("not cached") end
-	g = lineWorld()
-	send(g, 772, "line", '{ action = "create", stops = { 41, 43 }, cargo = "coal", via = "cmd" }')
-	frames(g, FIRST)
-	local a = final(g, 772)
+	local a = final(g, 781)
 	eq(a.ok, true, tostring(a.error))
-	stops = sent(g, "lineCreate")[1].line.stops
-	eq(stops[1].stopConfig.load[2], true); eq(stops[2].stopConfig.load[2], true)
-	truthy(hasNote(a, "could not be read"), "the fallback is in the notes")
-	package.preload[CU] = nil
+	eqList(sentLoads(g, "lineCreate", 0), { true, true }, "passengers at both")
+	truthy(hasNote(a, "fewer than two stops are passenger stops"), "the note")
+	-- a stop whose catchment cannot be read: it loads, the readable ones as their stocks say, and the note
+	g = lineWorld(stockedWorld({ [411] = { { "out", 1 } } }))
+	local real = api.engine.system.catchmentAreaSystem.getStationCatchables
+	api.engine.system.catchmentAreaSystem.getStationCatchables = function(st, cargo)
+		if st == 431 then error("broken") end
+		return real(st, cargo)
+	end
+	local ok, err = pcall(function()
+		send(g, 782, "line", '{ action = "create", stops = { 41, 42, 43 }, cargo = "coal", via = "cmd" }')
+		frames(g, FIRST)
+	end)
+	api.engine.system.catchmentAreaSystem.getStationCatchables = real
+	assert(ok, err)
+	local b = final(g, 782)
+	eq(b.ok, true, tostring(b.error))
+	eqList(sentLoads(g, "lineCreate", 1), { true, false, true }, "made at 1, nothing at 2, unreadable 3")
+	truthy(hasNote(b, "1 of 3 stops could not be read"), "the note")
+	eq(g.crashed, nil)
 end)
 
-test("line_configs.applyCargo: a stop that cannot be told loads; a platform that does not load gives nothing", function()
+test("line via cmd without --cargo: every stop's loads as the base's autoLoadConfig works them out", function()
+	-- coal made at Central, taken at Central Market; three passenger stations people walk between
+	local g = lineWorld(stockedWorld({ [411] = { { "out", 1 } }, [431] = { { "in", 1 } } }))
+	send(g, 790, "line", '{ action = "create", stops = { 41, 42, 43 }, via = "cmd" }')
+	frames(g, FIRST)
+	local a = final(g, 790)
+	eq(a.ok, true, tostring(a.error))
+	eqList(sentLoads(g, "lineCreate", 1), { true, true, false }, "coal kept on board to the market")
+	eqList(sentLoads(g, "lineCreate", 0), { true, true, true }, "passengers at every passenger stop")
+	eqList(sentLoads(g, "lineCreate", 2), { false, false, false }, "no grain")
+	for i, s in ipairs(sent(g, "lineCreate")[1].line.stops) do
+		for c = 1, 3 do eq(s.stopConfig.maxLoad[c], 1, "maxLoad full, stop " .. i) end
+	end
+	eq(sent(g, "lineCreate")[1].line.customFilters, false, "left to the base's rules")
+	-- one passenger stop (people only in reach of Central, nowhere to walk): passengers come off every stop
+	-- (removePassengersIfSinglePassengerStop); nothing taken on the line, so what is made loads (activateFallbackCargo)
+	local w = stockedWorld({ [411] = { { "out", 1 } }, [431] = { { "in", 2 } } }, { station2stations = {} })
+	w.catchables[411].passengers = { 7001 }
+	g = lineWorld(w)
+	send(g, 791, "line", '{ action = "create", stops = { 41, 43 }, via = "cmd" }')
+	frames(g, FIRST)
+	eq(final(g, 791).ok, true, tostring(final(g, 791).error))
+	eqList(sentLoads(g, "lineCreate", 0), { false, false }, "no passengers with one passenger stop")
+	eqList(sentLoads(g, "lineCreate", 1), { true, false }, "the fallback: coal where it is made")
+	eqList(sentLoads(g, "lineCreate", 2), { false, false }, "grain made nowhere")
+	-- two passenger stops by the people in reach alone: passengers stay
+	w = stockedWorld({}, { station2stations = {} })
+	w.catchables[411] = { passengers = { 7001 } }; w.catchables[431] = { passengers = { 7002 } }
+	g = lineWorld(w)
+	send(g, 792, "line", '{ action = "create", stops = { 41, 43 }, via = "cmd" }')
+	frames(g, FIRST)
+	eqList(sentLoads(g, "lineCreate", 0), { true, true }, "two passenger stops")
+	-- a line with custom filters: the base leaves its loads alone, so does the probe
+	g = lineWorld(stockedWorld({ [411] = { { "out", 1 } }, [431] = { { "in", 1 } } }, { lines = { [22] = { name = "Kept",
+		customFilters = true, stops = { { stationGroup = 41, station = 0, terminal = 0, loads = { [2] = true } },
+		{ stationGroup = 43, station = 0, terminal = 0, loads = { [2] = true } } } } } }))
+	send(g, 793, "line", '{ action = "update", line = 22, stops = { 41, 43, 42 }, via = "cmd" }')
+	frames(g, FIRST)
+	eq(final(g, 793).ok, true, tostring(final(g, 793).error))
+	eqList(sentLoads(g, "lineUpdate", 2), { true, true, false }, "the kept stops keep their loads")
+	eqList(sentLoads(g, "lineUpdate", 1), { false, false, false }, "no coal worked out")
+	-- a stop that cannot be read: nothing worked out, the note says so
+	g = lineWorld(stockedWorld({ [411] = { { "out", 1 } }, [431] = { { "in", 1 } } }))
+	local real = api.engine.system.catchmentAreaSystem.getStationCatchables
+	api.engine.system.catchmentAreaSystem.getStationCatchables = function(st, cargo)
+		if st == 431 then error("broken") end
+		return real(st, cargo)
+	end
+	local ok, err = pcall(function()
+		send(g, 794, "line", '{ action = "create", stops = { 41, 43 }, via = "cmd" }')
+		frames(g, FIRST)
+	end)
+	api.engine.system.catchmentAreaSystem.getStationCatchables = real
+	assert(ok, err)
+	local b = final(g, 794)
+	eq(b.ok, true, tostring(b.error)); truthy(hasNote(b, "1 of 2 stops could not be read"), "the note")
+	eqList(sentLoads(g, "lineCreate", 1), { false, false }, "no coal worked out")
+	eq(g.crashed, nil)
+end)
+
+test("line_configs.planLoads: matching, keeping on board round the line, warehouses, passengers, the fallback", function()
 	local lc = require "hummer_remote_probe::/line_configs.lua"
-	eq(lc.stopGives({ stationGroup = 41, station = 0 }, 1, nil), nil, "no cargo_util: cannot be told")
-	local cu = { getInputOutputStocksForStation = function() return {}, 0, { [1] = true }, 0 end }
-	eq(lc.stopGives({ stationGroup = 46, station = 0 }, 1, cu), nil, "no station: cannot be told")
-	local boom = { getInputOutputStocksForStation = function() error("broken") end }
-	eq(lc.stopGives({ stationGroup = 41, station = 0, terminal = 0 }, 1, boom), nil, "an error: cannot be told")
+	local function set(list) local s = {} for _, c in ipairs(list or {}) do s[c] = true end return s end
+	local function info(t)
+		return { realInput = set(t.ri), realOutput = set(t.ro), warehouseInput = set(t.wi), warehouseOutput = set(t.wo),
+			passengersAllowed = t.allowed ~= false, passengerLoad = t.pl == true, passengerStop = t.ps == true }
+	end
+	local function col(loads, c) local out = {} for i, l in ipairs(loads) do out[i] = l[c] == true end return out end
+	-- four stops: made at 3, taken at 1: loaded at 3 and 4, off at 1, nothing at 2
+	local loads, matched = lc.planLoads({ info({ ri = { 1 } }), info({}), info({ ro = { 1 } }), info({}) }, 0)
+	eqList(col(loads, 1), { false, false, true, true }, "round the line")
+	eq(matched[1], true)
+	-- two producers, one consumer between: each keeps it on board up to the consumer only
+	loads = lc.planLoads({ info({ ro = { 1 } }), info({}), info({ ri = { 1 } }), info({ ro = { 1 } }), info({}) }, 0)
+	eqList(col(loads, 1), { true, true, false, true, true }, "two producers")
+	-- a stop that takes and makes the same cargo: it loads (another stop takes it too) and is where it comes off
+	loads = lc.planLoads({ info({ ro = { 1 }, ri = { 1 } }), info({ ri = { 1 } }) }, 0)
+	eqList(col(loads, 1), { true, false }, "a stop that takes what it makes")
+	-- the only consumer is the producer itself: nothing matched; the fallback loads it there
+	loads, matched = lc.planLoads({ info({ ro = { 1 }, ri = { 1 } }), info({}) }, 0)
+	eq(next(matched), nil); eqList(col(loads, 1), { true, false }, "the fallback")
+	-- no consumer at all: no fallback either
+	loads = lc.planLoads({ info({ ro = { 1 } }), info({}) }, 0)
+	eqList(col(loads, 1), { false, false }, "nothing takes it, nothing loads")
+	-- the fallback only without two passenger stops
+	loads = lc.planLoads({ info({ ro = { 1 }, pl = true, ps = true }), info({ ri = { 2 }, pl = true, ps = true }) }, 0)
+	eqList(col(loads, 1), { false, false }, "no fallback on a passenger line")
+	eqList(col(loads, 0), { true, true }, "passengers")
+	-- passengers: loaded where the stop is a passenger station, removed with fewer than two passenger stops
+	loads = lc.planLoads({ info({ pl = true, ps = true }), info({ pl = true }), info({}) }, 0)
+	eqList(col(loads, 0), { false, false, false }, "one passenger stop")
+	loads = lc.planLoads({ info({ pl = true, ps = true }), info({ pl = true }), info({ pl = true, ps = true }) }, 0)
+	eqList(col(loads, 0), { true, true, true }, "a passenger station that is no passenger stop still loads")
+	-- warehouses: source only of a cargo with a consumer and no producer; sink only of one with a producer and no consumer
+	loads = lc.planLoads({ info({ wo = { 1 } }), info({ ri = { 1 } }) }, 0)
+	eqList(col(loads, 1), { true, false }, "source")
+	loads = lc.planLoads({ info({ wo = { 1 } }), info({ ro = { 1 } }), info({ ri = { 1 } }) }, 0)
+	eqList(col(loads, 1), { false, true, false }, "no source beside a producer")
+	loads = lc.planLoads({ info({ ro = { 1 } }), info({ wi = { 1 } }) }, 0)
+	eqList(col(loads, 1), { true, false }, "sink")
+	loads = lc.planLoads({ info({ wo = { 1 } }), info({ wi = { 1 } }) }, 0)
+	eqList(col(loads, 1), { false, false }, "a warehouse to a warehouse: nothing")
+	-- one stop: nothing to carry
+	loads = lc.planLoads({ info({ ro = { 1 }, ri = { 1 }, pl = true, ps = true }) }, 0)
+	eq(next(loads[1]), nil, "one stop")
+	eq(#lc.planLoads({}, 0), 0, "no stops")
+end)
+
+test("line_configs.readStopCargo: platforms that do not load or unload cargo, warehouses, passengers, unreadable", function()
+	local groups = lineWorld().groups
+	-- Central: a cargo station whose first platform does not load cargo, second does not unload it, third does both;
+	-- in reach coal made, grain taken, a warehouse of coal and grain, and people
+	groups[41].stations[1] = { id = 411, terminals = 3, kind = "cargo", pos = { 0, 0 },
+		terminalInfo = { [1] = { cargoLoad = false }, [2] = { cargoUnload = false } } }
+	local w = stockedWorld({ [411] = { { "out", 1 }, { "in", 2 }, { "store", 1 }, { "store", 2 } } },
+		{ stationGroups = groups })
+	w.catchables[411].passengers = { 7001 }
+	local g = lineWorld(w)
+	local lc = require "hummer_remote_probe::/line_configs.lua"
+	local reach = lc.readReach()
+	local a = lc.readStopCargo({ stationGroup = 41, station = 0, terminal = 0 }, reach)
+	eq(next(a.realOutput), nil, "a platform that does not load cargo gives none"); eq(next(a.warehouseOutput), nil)
+	eq(a.realInput[2], true); eq(a.warehouseInput[1], true); eq(a.warehouseInput[2], nil, "real input taken out")
+	eq(a.passengerLoad, false, "a cargo station")
+	local b = lc.readStopCargo({ stationGroup = 41, station = 0, terminal = 1 }, reach)
+	eq(next(b.realInput), nil, "a platform that does not unload cargo takes none"); eq(next(b.warehouseInput), nil)
+	eq(b.realOutput[1], true); eq(b.warehouseOutput[2], true); eq(b.warehouseOutput[1], nil, "real output taken out")
+	local c = lc.readStopCargo({ stationGroup = 41, station = 0, terminal = 2 }, reach)
+	eq(c.realOutput[1], true); eq(c.realInput[2], true)
+	-- a passenger station: a passenger stop when people are in reach, or another station to walk to
+	local d = lc.readStopCargo({ stationGroup = 43, station = 0, terminal = 0 }, reach)
+	eq(d.passengerLoad, true); eq(d.passengerStop, true, "Central Market reaches Harbour")
+	eq(lc.readStopCargo({ stationGroup = 43, station = 0, terminal = 0 }, {}).passengerStop, false, "nowhere to walk")
+	eq(lc.readStopCargo({ stationGroup = 43, station = 0, terminal = 0 }, false).passengerStop, true,
+		"the map not read: a passenger station counts")
+	-- a platform that takes no passengers
+	groups = lineWorld().groups
+	groups[43].stations[1].kind = "cargo"
+	groups[43].stations[1].passenger = true
+	g = lineWorld({ stationGroups = groups })
+	local e = lc.readStopCargo({ stationGroup = 43, station = 0, terminal = 0 }, lc.readReach())
+	eq(e.passengersAllowed, false); eq(e.passengerLoad, false)
+	-- the map failing to read: false; a stop failing: counted, not raised
+	local real = api.engine.system.catchmentAreaSystem.getStation2stationsAndDistancesMap
+	api.engine.system.catchmentAreaSystem.getStation2stationsAndDistancesMap = function() error("broken") end
+	eq(lc.readReach(), false)
+	api.engine.system.catchmentAreaSystem.getStation2stationsAndDistancesMap = real
+	local realC = api.engine.system.catchmentAreaSystem.getStationCatchables
+	api.engine.system.catchmentAreaSystem.getStationCatchables = function() error("broken") end
+	local infos, unread = lc.readLineCargo({ { stationGroup = 41, station = 0, terminal = 0 }, { stationGroup = 43, station = 0, terminal = 0 } })
+	api.engine.system.catchmentAreaSystem.getStationCatchables = realC
+	eq(unread, 2); eq(infos[1], nil)
+	eq(g.crashed, nil)
 end)
 
 test("line update via cmd: the engine assigns platforms only when a stop has none, as autoAssignTerminals", function()
@@ -5224,9 +5424,10 @@ test("line update --force-unload: set and cleared per stop, the rest of the stop
 	end
 end)
 
-test("line update --force-unload with --stops, with --cargo; the stop's maxLoad and destroy flags kept (gui and cmd)", function()
+test("line update --force-unload with --stops, with --cargo; the stop's destroy flags kept (gui and cmd)", function()
 	for _, via in ipairs({ "gui", "cmd" }) do
-		local g = shipLine()
+		-- coal made in reach of Port A, taken at Port C
+		local g = shipLine(stockedWorld({ [471] = { { "out", 1 } }, [491] = { { "in", 1 } } }))
 		local cfg1 = g.lines[23].stops[1].stopConfig
 		cfg1.maxLoad[2], cfg1.destroyForConfigChange, cfg1.destroyForRefresh = 0.5, true, true
 		-- --force-unload alone: only forceUnload changes on the stop's config
@@ -5247,7 +5448,11 @@ test("line update --force-unload with --stops, with --cargo; the stop's maxLoad 
 		eq(b.ok, true, via .. " " .. tostring(b.error)); eq(#b.stops, 3, via); eq(b.stops[3].stationGroup, 48, via)
 		eq(b.stops[1].forceUnload, false, via); eq(b.stops[2].forceUnload, true, via); eq(b.stops[3].forceUnload, true, via)
 		local s1 = g.lines[23].stops[1].stopConfig
-		eq(s1.maxLoad[2], 0.5, via .. ": the kept stop's maxLoad"); eq(s1.destroyForRefresh, true, via)
+		-- maxLoad full again and the loads worked out anew, as the base's autoLoadConfig does on a change of stops
+		eq(s1.maxLoad[2], 1, via .. ": the kept stop's maxLoad, as autoLoadConfig sets it"); eq(s1.destroyForRefresh, true, via)
+		if via == "cmd" then -- (the gui way runs the base's own, which the fake only sketches)
+			eq(s1.load[2], true, via .. ": coal loaded at Port A"); eq(g.lines[23].stops[2].stopConfig.load[2], false, via)
+		end
 		eq(g.lines[23].stops[3].stopConfig.forceUnload, true, via .. ": the new stop")
 		-- with --cargo: the cargo filter's loads and maxLoad, and the forceUnload asked
 		send(g, 802, "line", string.format('{ action = "update", line = 23, cargo = "coal", forceUnload = { 1, 0, 1 }, via = %q }', via))

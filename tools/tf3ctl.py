@@ -8291,7 +8291,9 @@ def make_parser():
             la.add_argument("--stops", required=(action == "create"),
                             help="station groups in order, comma-separated: ids or parts of names (stations command)")
             la.add_argument("--name", help="the line's name (create: default the base's next 'Line N')")
-            la.add_argument("--cargo", help="load only this cargo (id or name), at the stops that make it, as the cargo filter")
+            la.add_argument("--cargo", help="load only this cargo (id or name), at the stops where the base's "
+                                            "autoLoadConfig would load it (made there, taken further on, kept on "
+                                            "board between), as the cargo filter")
             la.add_argument("--terminals", metavar="S:T,...",
                             help="the platform of every stop, in order: station:terminal (or terminal, station 0), "
                                  "0-based as the stations command lists them (platforms); all stops or none. Each "

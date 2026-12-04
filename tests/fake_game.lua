@@ -1077,6 +1077,22 @@ function M.new(dir, opts)
 					if not stationOf[st] then g.crashed = "ASSERT: no station " .. tostring(st); error(g.crashed) end
 					local c = (opts.catchables or {})[st] or {}
 					return copy((cargo and c.cargo) or (not cargo and c.passengers) or {})
+				end,
+				-- the stations people can walk between: opts.station2stations = { [station] = { [station] = metres } },
+				-- else every passenger station reaches every other one (so a passenger station is a real passenger
+				-- stop, line_util.isReallyPassengerStop)
+				getStation2stationsAndDistancesMap = function()
+					if opts.station2stations then return copy(opts.station2stations) end
+					local m = {}
+					for st, s in pairs(stationOf) do
+						if s.passenger then
+							m[st] = {}
+							for st2, s2 in pairs(stationOf) do
+								if s2.passenger and st2 ~= st then m[st][st2] = 100 end
+							end
+						end
+					end
+					return m
 				end },
 				lineSystem = {
 					getLinesForPlayer = function()
@@ -1716,6 +1732,7 @@ function M.new(dir, opts)
 						if api.engine.util.station.isStationOfType(st, false) then load[1] = true end
 					end
 					v.stop.passThroughStopData.stopConfig.load = load
+					v.stop.passThroughStopData.stopConfig.maxLoad = idVector(1) -- makeIdvector(100, true): full
 				end
 			end
 		end
@@ -4439,6 +4456,8 @@ if arg and arg[0] and arg[0]:match("fake_game%.lua$") and arg[1] then
 			params = { hummer_aom_upg_pollution = "", hummer_aom_upg_boost = 2, year = 1900 } } },
 		workersState = { industriesState = { [51] = { lastVisitors = { { entity = { entity = 9001 }, time = 4000 } } } } },
 		townCapacities = { [11] = { 140, 20, 30 } },
+		-- Central catches the coal mine, so line --cargo coal has a stop that gives it
+		catchables = { [411] = { cargo = { 51 } } },
 		stationGroups = {
 			[41] = { name = "Central", stations = { { id = 411, terminals = 2, passenger = true, pos = { 100, 0 } } } },
 			[42] = { name = "Harbour", owner = 99, stations = { { id = 421, terminals = 1, passenger = true, pos = { 900, 0 } } } },
